@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {profiles} from './profiles.js';
 import {createCameraRig, phonePortraitQuery} from './cameras.js';
+import {renderOnDemand} from './render-on-demand.js';
 import {normalizePen} from './pen-model.js';
 import {deskParts, nearbyDesks, playingDesk} from './classroom-desks.js';
 import {DESK_WIDTH, DESK_DEPTH, FLOOR_Y, MIN_PULL, MAX_PULL} from './arena-config.js';
@@ -20,6 +21,15 @@ function box(parent, size, position, surface) {
   mesh.castShadow = mesh.receiveShadow = true;
   parent.add(mesh);
   return mesh;
+}
+
+function furnitureBatch(parent, geometry, surface, positions) {
+  const mesh = new THREE.InstancedMesh(geometry, surface, positions.length);
+  const transform = new THREE.Matrix4();
+  positions.forEach(([x, y, z], index) => mesh.setMatrixAt(index, transform.makeTranslation(x, y, z)));
+  mesh.computeBoundingSphere();
+  mesh.castShadow = mesh.receiveShadow = true;
+  parent.add(mesh);
 }
 
 function fallbackPen(type) {
@@ -66,30 +76,49 @@ function createStage(host, {alpha = false, fov = 38, shadows = false} = {}) {
   renderer.toneMappingExposure = 1.04;
   renderer.shadowMap.enabled = shadows;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = shadows;
   const canvas = renderer.domElement;
   host.append(canvas);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(fov, 1, .05, 90);
+  let width;
+  let height;
+  let requestRender;
 
   function resize() {
-    if (!host.clientWidth || !host.clientHeight) return;
-    renderer.setSize(host.clientWidth, host.clientHeight);
-    camera.aspect = host.clientWidth / host.clientHeight;
-    camera.updateProjectionMatrix();
+    const nextWidth = host.clientWidth;
+    const nextHeight = host.clientHeight;
+    if (!nextWidth || !nextHeight) return;
+    if (nextWidth !== width || nextHeight !== height) {
+      width = nextWidth;
+      height = nextHeight;
+      renderer.setSize(width, height);
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+    }
+    requestRender();
   }
 
   function run(draw) {
-    const observer = new ResizeObserver(resize);
-    observer.observe(host);
-    resize();
-    renderer.setAnimationLoop(now => {
-      if (host.clientWidth && host.clientHeight) {
-        draw(now);
-        renderer.render(scene, camera);
-      }
+    requestRender = renderOnDemand(now => {
+      const animating = draw(now);
+      renderer.render(scene, camera);
+      return animating;
+    }, () => !document.hidden && Boolean(width && height) && !host.closest('[hidden]'));
+    new ResizeObserver(resize).observe(host);
+    document.addEventListener('visibilitychange', requestRender);
+    canvas.addEventListener('webglcontextrestored', () => {
+      renderer.shadowMap.needsUpdate = shadows;
+      requestRender();
     });
+    resize();
   }
-  return {scene, camera, canvas, run, resize};
+  return {
+    scene, camera, canvas, run,
+    requestRender: () => requestRender?.(),
+    updateShadows: () => { renderer.shadowMap.needsUpdate = shadows; },
+  };
 }
 
 export function createPreview(host) {
@@ -121,6 +150,8 @@ export function createPreview(host) {
   let lastFrameTime;
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const phonePortrait = matchMedia(phonePortraitQuery);
+  reduceMotion.addEventListener('change', stage.requestRender);
+  phonePortrait.addEventListener('change', stage.requestRender);
   canvas.addEventListener('pointerdown', event => {
     pointer = event.pointerId;
     if (event.pointerType === 'touch') lastTouch = {x: event.clientX, y: event.clientY};
@@ -136,11 +167,13 @@ export function createPreview(host) {
     }
     angle += dx * .012;
     tilt = THREE.MathUtils.clamp(tilt + dy * .008, -.8, .8);
+    stage.requestRender();
   });
   canvas.addEventListener('lostpointercapture', event => {
     if (event.pointerId !== pointer) return;
     pointer = null;
     lastTouch = undefined;
+    stage.requestRender();
   });
   stage.run(now => {
     const dt = Math.min(32, now - (lastFrameTime ?? now));
@@ -150,6 +183,7 @@ export function createPreview(host) {
     const distance = 3.4 * Math.max(1, 1.27 / camera.aspect);
     camera.position.set(0, distance * (phonePortrait.matches ? .24 : .30), distance);
     camera.lookAt(0, -.13, 0);
+    return pointer === null && !reduceMotion.matches;
   });
   return {
     async select(type, color) {
@@ -162,6 +196,7 @@ export function createPreview(host) {
       cradle.add(model);
       angle = -.37;
       tilt = .05;
+      stage.requestRender();
     },
   };
 }
@@ -248,28 +283,33 @@ function classroom(scene) {
   const wallZ = -7;
   const finish = [trim, trim, tableTop, trim, trim, trim];
 
-  function schoolDesk(layout) {
-    const {top, apron, legHeight, legTopRadius, legBaseRadius, legs} = deskParts(layout);
-    box(scene, top.size, top.position, finish);
-    box(scene, apron.size, apron.position, trim);
-    const legShape = new THREE.CylinderGeometry(legTopRadius, legBaseRadius, legHeight, 10);
-    for (const position of legs) {
-      const leg = new THREE.Mesh(legShape, steel);
-      leg.position.set(...position);
-      leg.castShadow = leg.receiveShadow = true;
-      scene.add(leg);
+  function schoolDesks(layouts) {
+    const batches = new Map();
+    for (const layout of layouts) {
+      const parts = deskParts(layout);
+      const key = JSON.stringify([parts.top.size, parts.apron.size, parts.legHeight, parts.legTopRadius, parts.legBaseRadius]);
+      if (!batches.has(key)) batches.set(key, []);
+      batches.get(key).push(parts);
+    }
+    for (const group of batches.values()) {
+      const {top, apron, legHeight, legTopRadius, legBaseRadius} = group[0];
+      furnitureBatch(scene, new THREE.BoxGeometry(...top.size), finish, group.map(({top}) => top.position));
+      furnitureBatch(scene, new THREE.BoxGeometry(...apron.size), trim, group.map(({apron}) => apron.position));
+      furnitureBatch(scene, new THREE.CylinderGeometry(legTopRadius, legBaseRadius, legHeight, 10), steel,
+        group.flatMap(({legs}) => legs));
     }
   }
 
-  function schoolChair({x, z, depth}) {
-    const chairZ = z - depth / 2 - .58;
+  function schoolChairs(layouts) {
+    const chairs = layouts.map(({x, z, depth}) => [x, z - depth / 2 - .58]);
     const seatY = FLOOR_Y + .98;
-    box(scene, [.94, .12, .85], [x, seatY, chairZ], finish);
-    box(scene, [1, .48, .12], [x, seatY + .80, chairZ - .38], panel);
-    for (const dx of [-.37, .37]) {
-      box(scene, [.066, 1.74, .066], [x + dx, FLOOR_Y + .87, chairZ - .34], steel);
-      box(scene, [.066, .98, .066], [x + dx, FLOOR_Y + .49, chairZ + .31], steel);
-    }
+    furnitureBatch(scene, new THREE.BoxGeometry(.94, .12, .85), finish, chairs.map(([x, z]) => [x, seatY, z]));
+    furnitureBatch(scene, new THREE.BoxGeometry(1, .48, .12), panel,
+      chairs.map(([x, z]) => [x, seatY + .80, z - .38]));
+    furnitureBatch(scene, new THREE.BoxGeometry(.066, 1.74, .066), steel,
+      chairs.flatMap(([x, z]) => [-.37, .37].map(offset => [x + offset, FLOOR_Y + .87, z - .34])));
+    furnitureBatch(scene, new THREE.BoxGeometry(.066, .98, .066), steel,
+      chairs.flatMap(([x, z]) => [-.37, .37].map(offset => [x + offset, FLOOR_Y + .49, z + .31])));
   }
 
   const floor = material(0xffffff, {map: paintedTexture(768, 768, (ctx, w, h) => {
@@ -334,11 +374,10 @@ function classroom(scene) {
     box(front, [3.1, .13, .31], [x, -.86, wallZ + .32], windowFrame);
   }
 
-  schoolDesk(playingDesk);
+  schoolDesks([playingDesk, ...nearbyDesks]);
+  schoolChairs(nearbyDesks);
   for (const [index, desk] of nearbyDesks.entries()) {
     const {x, z, height} = desk;
-    schoolDesk(desk);
-    schoolChair(desk);
     const book = exerciseBook(.79, .57, notebookCovers[index % notebookCovers.length]);
     book.position.set(x + (index % 2 ? .32 : -.43), height + .025, z);
     book.rotation.y = index % 2 ? .27 : -.14;
@@ -484,11 +523,19 @@ export function createArena(host, input) {
   const rotation = new THREE.Quaternion();
 
   function frame(now) {
-    cameraRig.frame(now);
+    const wallWasVisible = portraitWall.visible;
+    const cameraMoving = cameraRig.frame(now);
+    let shadowsChanged = wallWasVisible !== portraitWall.visible;
     guide.positionReadout();
-    if (!state) return;
+    if (!state) {
+      if (shadowsChanged) stage.updateShadows();
+      return cameraMoving;
+    }
+    const interpolate = !rerenderPositions && (state.phase === 'moving' || state.phase === 'drop');
+    let pensMoving = false;
     pawns.forEach(({group, marker}, index) => {
       const pose = state.pens[index];
+      shadowsChanged ||= group.visible !== Boolean(pose);
       group.visible = Boolean(pose);
       if (!pose) {
         marker.visible = false;
@@ -496,12 +543,17 @@ export function createArena(host, input) {
       }
       cameraTarget.copy(pose.p);
       rotation.copy(pose.q);
-      if (rerenderPositions || !['moving', 'drop'].includes(state.phase)) {
+      const betweenPoses = interpolate && (
+        group.position.distanceToSquared(cameraTarget) > .000025 || 1 - Math.abs(group.quaternion.dot(rotation)) > .000001
+      );
+      if (!betweenPoses) {
+        shadowsChanged ||= !group.position.equals(cameraTarget) || !group.quaternion.equals(rotation);
         group.position.copy(cameraTarget);
         group.quaternion.copy(rotation);
       } else {
         group.position.lerp(cameraTarget, .42);
         group.quaternion.slerp(rotation, .48);
+        shadowsChanged = pensMoving = true;
       }
       marker.visible = state.ready && state.phase === 'aim' && !state.fallen?.[index] && group.position.y > 0;
       marker.position.x = group.position.x;
@@ -510,16 +562,21 @@ export function createArena(host, input) {
       marker.scale.setScalar(index === state.turn ? 1.12 : 1);
     });
     rerenderPositions = false;
+    if (shadowsChanged) stage.updateShadows();
+    return cameraMoving || pensMoving;
   }
 
   for (const [event, handler] of Object.entries(input)) canvas.addEventListener(event, handler);
   stage.run(frame);
+  matchMedia(phonePortraitQuery).addEventListener('change', stage.requestRender);
+  matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', stage.requestRender);
   return {
     canvas,
     update(next, perspectivePlayer) {
       cameraRig.track(next, perspectivePlayer);
       if (!state || state.round !== next.round || state.ready !== next.ready || state.phase !== next.phase) rerenderPositions = true;
       state = next;
+      stage.requestRender();
       pawns.forEach((pawn, index) => {
         const type = next.types[index];
         if (!type || pawn.type === type) return;
@@ -528,6 +585,8 @@ export function createArena(host, input) {
           if (pawn.type !== type) return;
           pawn.group.clear();
           pawn.group.add(model);
+          stage.updateShadows();
+          stage.requestRender();
         });
       });
     },
@@ -543,14 +602,25 @@ export function createArena(host, input) {
     aim(...args) {
       cameraRig.hold(true);
       guide.update(...args);
+      stage.requestRender();
     },
-    rivalAim: guide.update,
+    rivalAim(...args) {
+      guide.update(...args);
+      stage.requestRender();
+    },
     holdAim() { cameraRig.hold(true); },
     clearAim() {
       cameraRig.hold(false);
       guide.clear();
+      stage.requestRender();
     },
-    setView: cameraRig.select,
-    resetView: cameraRig.reset,
+    setView(view) {
+      cameraRig.select(view);
+      stage.requestRender();
+    },
+    resetView() {
+      cameraRig.reset();
+      stage.requestRender();
+    },
   };
 }
