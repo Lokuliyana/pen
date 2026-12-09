@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createBrowserMatch, previewFlick} from '../public/browser-match.js';
 import {Match} from '../physics.js';
+import {ROUND_RESULT_MS} from '../public/arena-config.js';
 
 const shot = {dx: 1, dz: 0, offset: 0};
 
@@ -46,4 +47,29 @@ test('an online shot preview advances the pen without changing the authoritative
   assert.ok(snapshots[0].pens[0].p.x > state.pens[0].p.x);
   stop();
   assert.equal(frames.size, 0);
+});
+
+test('a local knockout shows its score before the next round starts automatically', t => {
+  const frames = withFrames(t);
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const states = [];
+  const local = createBrowserMatch({target: 3, pen: 'classic', otherPen: 'slim'}, state => states.push(state), () => {});
+  t.after(() => local.dispose());
+
+  local.start();
+  local.shot({dx: 0, dz: 1.5, offset: 0});
+  let now = performance.now();
+  for (let step = 0; step < 300 && frames.size; step++) {
+    const [id, draw] = frames.entries().next().value;
+    frames.delete(id);
+    draw(now += 1000 / 60);
+  }
+
+  assert.equal(states.at(-1).phase, 'round');
+  assert.deepEqual(states.at(-1).score, [0, 1]);
+  t.mock.timers.tick(ROUND_RESULT_MS - 1);
+  assert.equal(states.at(-1).round, 1);
+  t.mock.timers.tick(1);
+  assert.equal(states.at(-1).round, 2);
+  assert.deepEqual(states.at(-1).score, [0, 1]);
 });

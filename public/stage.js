@@ -519,10 +519,24 @@ export function createArena(host, input) {
   const cameraRig = createCameraRig(camera, portraitWall);
   let state;
   let rerenderPositions = true;
+  let previousFrame;
+  let remoteAim;
   const cameraTarget = new THREE.Vector3();
   const rotation = new THREE.Quaternion();
 
   function frame(now) {
+    const elapsed = Math.min(50, now - (previousFrame ?? now - 16.7));
+    previousFrame = now;
+    let aiming = false;
+    if (remoteAim?.startedAt !== undefined) {
+      const progress = THREE.MathUtils.clamp((now - remoteAim.startedAt) / 40, 0, 1);
+      remoteAim.x = THREE.MathUtils.lerp(remoteAim.fromX, remoteAim.dx, progress);
+      remoteAim.z = THREE.MathUtils.lerp(remoteAim.fromZ, remoteAim.dz, progress);
+      guide.update(remoteAim.origin, remoteAim.x, remoteAim.z, remoteAim.player);
+      remoteAim.power(Math.hypot(remoteAim.x, remoteAim.z) / MAX_PULL);
+      aiming = progress < 1;
+      if (!aiming) remoteAim.startedAt = undefined;
+    }
     const wallWasVisible = portraitWall.visible;
     const cameraMoving = cameraRig.frame(now);
     let shadowsChanged = wallWasVisible !== portraitWall.visible;
@@ -532,6 +546,8 @@ export function createArena(host, input) {
       return cameraMoving;
     }
     const interpolate = !rerenderPositions && (state.phase === 'moving' || state.phase === 'drop');
+    const positionBlend = 1 - Math.pow(.58, elapsed / 16.7);
+    const rotationBlend = 1 - Math.pow(.52, elapsed / 16.7);
     let pensMoving = false;
     pawns.forEach(({group, marker}, index) => {
       const pose = state.pens[index];
@@ -551,8 +567,8 @@ export function createArena(host, input) {
         group.position.copy(cameraTarget);
         group.quaternion.copy(rotation);
       } else {
-        group.position.lerp(cameraTarget, .42);
-        group.quaternion.slerp(rotation, .48);
+        group.position.lerp(cameraTarget, positionBlend);
+        group.quaternion.slerp(rotation, rotationBlend);
         shadowsChanged = pensMoving = true;
       }
       marker.visible = state.ready && state.phase === 'aim' && !state.fallen?.[index] && group.position.y > 0;
@@ -563,7 +579,7 @@ export function createArena(host, input) {
     });
     rerenderPositions = false;
     if (shadowsChanged) stage.updateShadows();
-    return cameraMoving || pensMoving;
+    return cameraMoving || pensMoving || aiming;
   }
 
   for (const [event, handler] of Object.entries(input)) canvas.addEventListener(event, handler);
@@ -604,12 +620,16 @@ export function createArena(host, input) {
       guide.update(...args);
       stage.requestRender();
     },
-    rivalAim(...args) {
-      guide.update(...args);
+    rivalAim(origin, dx, dz, player, power) {
+      remoteAim ??= {x: 0, z: 0};
+      Object.assign(remoteAim, {
+        origin, player, power, dx, dz, fromX: remoteAim.x, fromZ: remoteAim.z, startedAt: performance.now(),
+      });
       stage.requestRender();
     },
     holdAim() { cameraRig.hold(true); },
     clearAim() {
+      remoteAim = undefined;
       cameraRig.hold(false);
       guide.clear();
       stage.requestRender();

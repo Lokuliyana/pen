@@ -5,7 +5,7 @@ import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {Server} from 'socket.io';
 import {DT, Match} from './physics.js';
-import {MAX_PULL} from './public/arena-config.js';
+import {MAX_PULL, ROUND_RESULT_MS} from './public/arena-config.js';
 import {validPen} from './public/profiles.js';
 import {durableRooms, loadRoomRecord, ROOM_LIFETIME, RoomConflict, saveRoomRecord} from './room-store.js';
 
@@ -55,6 +55,7 @@ function emitState(room, recipients = io.to(room.record.code)) {
   const {record, game} = room;
   recipients.emit('state', {
     ...game.state(),
+    action: record.action,
     ready: ready(room),
     names: Array.from({length: record.count}, (_, index) => record.seats[index]?.name ?? ''),
     connected: record.seats.map(connected),
@@ -93,7 +94,10 @@ function restoreRoom(record, etag, previous) {
     const steps = animateFlick || animateDrop ? 0 : Math.min(Math.floor(Math.max(0, age) / (DT * 1000)), 1200);
     for (let step = 0; step < steps && ['drop', 'moving'].includes(game.phase); step++) game.tick();
   }
-  const room = {record, etag, game, nextRefresh: Date.now() + refreshInterval(record), idleSince: 0};
+  const room = {
+    record, etag, game, nextRefresh: Date.now() + refreshInterval(record), idleSince: 0,
+    roundDue: sameAction ? previous.roundDue : undefined,
+  };
   rooms.set(record.code, room);
   gameLoop ??= setInterval(tickRooms, 1000 / 120);
   return room;
@@ -283,30 +287,48 @@ function currentPlayer(socket, room) {
 
 async function submitShot(socket, data) {
   if (!socket.data.code) return false;
-  return withRoom(socket.data.code, async room => {
-    const {game, record} = room;
-    const player = currentPlayer(socket, room);
-    if (!canPlay(room) || !game.canShoot(player, data)) return false;
-    const {dx, dz, offset} = data;
-    const flick = {turn: player, dx, dz, offset};
-    const checkpoint = game.checkpoint();
-    const updated = await commit(room, {checkpoint, action: record.action + 1, playAt: Date.now(), flick});
-    socket.to(record.code).emit('flick', flick);
-    emitState(updated);
-    return true;
-  });
+  const code = socket.data.code;
+  let preview;
+  let accepted = false;
+  try {
+    accepted = await withRoom(code, async room => {
+      const {game, record} = room;
+      const player = currentPlayer(socket, room);
+      const expectedAction = preview?.action ?? data?.action;
+      if ((expectedAction !== undefined && expectedAction !== record.action) ||
+          !canPlay(room) || !game.canShoot(player, data)) return false;
+      const {dx, dz, offset} = data;
+      const flick = {turn: player, dx, dz, offset};
+      if (!preview) {
+        // Viewers can animate while storage commits; only the saved shot can change the match.
+        preview = {...flick, action: record.action, id: randomBytes(8).toString('hex')};
+        socket.to(code).emit('flick', preview);
+      }
+      const checkpoint = game.checkpoint();
+      const updated = await commit(room, {checkpoint, action: record.action + 1, playAt: Date.now(), flick});
+      emitState(updated);
+      return true;
+    });
+    return accepted;
+  } finally {
+    if (preview && accepted !== true) socket.to(code).emit('flick-cancel', preview.id);
+  }
+}
+
+async function advanceRound(room) {
+  const {record, game} = room;
+  const nextGame = matchFrom(game.checkpoint());
+  nextGame.next();
+  const checkpoint = nextGame.checkpoint();
+  nextGame.dispose();
+  emitState(await commit(room, {checkpoint, action: record.action + 1, playAt: Date.now() + 150, flick: null}));
 }
 
 async function nextRound(socket) {
   if (!socket.data.code) return;
   await withRoom(socket.data.code, async room => {
-    const {record, game} = room;
-    if (currentPlayer(socket, room) < 0 || !canPlay(room) || !['round', 'won'].includes(game.phase)) return;
-    const nextGame = matchFrom(game.checkpoint());
-    nextGame.next();
-    const checkpoint = nextGame.checkpoint();
-    nextGame.dispose();
-    emitState(await commit(room, {checkpoint, action: record.action + 1, playAt: Date.now() + 150, flick: null}));
+    if (currentPlayer(socket, room) < 0 || !canPlay(room) || room.game.phase !== 'won') return;
+    await advanceRound(room);
   });
 }
 
@@ -336,13 +358,18 @@ io.on('connection', socket => {
   socket.on('aim', data => {
     const room = rooms.get(socket.data.code);
     if (!room || !canPlay(room) || socket.data.away || currentPlayer(socket, room) !== room.game.turn || room.game.phase !== 'aim') return;
-    if (data === null) return socket.to(room.record.code).emit('aim', null);
+    if (data === null) {
+      socket.data.lastAim = undefined;
+      return socket.to(room.record.code).emit('aim', null);
+    }
     const {dx, dz} = data ?? {};
     if (![dx, dz].every(Number.isFinite) || Math.hypot(dx, dz) > MAX_PULL + .001) return;
     const now = performance.now();
-    if (now - (socket.data.lastAim ?? -Infinity) < 45) return;
+    if (now - (socket.data.lastAim ?? -Infinity) < 30) return;
+    const recipients = socket.to(room.record.code);
+    const first = socket.data.lastAim === undefined;
     socket.data.lastAim = now;
-    socket.to(room.record.code).volatile.emit('aim', {dx, dz});
+    (first ? recipients : recipients.volatile).emit('aim', {dx, dz});
   });
   socket.on('shot', (data, acknowledge) => {
     void submitShot(socket, data).then(accepted => {
@@ -388,6 +415,18 @@ function tickRooms() {
     }
     room.idleSince = 0;
     if (durableRooms && now >= room.nextRefresh && needsRefresh(room) && !roomQueues.has(record.code)) refreshRoom(room);
+    if (game.phase === 'round') {
+      room.roundDue ??= now + ROUND_RESULT_MS;
+      if (now >= room.roundDue && canPlay(room) && !roomQueues.has(record.code)) {
+        room.roundDue = now + ROUND_RESULT_MS;
+        void withRoom(record.code, current => {
+          if (current.record.action === record.action && current.game.phase === 'round' && canPlay(current)) {
+            return advanceRound(current);
+          }
+        }).catch(reportRoomError);
+      }
+      continue;
+    }
     if (!ready(room) || now < record.playAt || !['drop', 'moving'].includes(game.phase)) continue;
     const previousPhase = game.phase;
     const sounds = game.tick();

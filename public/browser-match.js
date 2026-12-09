@@ -1,4 +1,5 @@
 import {DT, Match} from './physics.js';
+import {ROUND_RESULT_MS} from './arena-config.js';
 
 function physicsFrames(step, render) {
   let frame;
@@ -33,9 +34,11 @@ export function createBrowserMatch(data, publish, playSounds) {
   const names = (data.names ?? [data.name, data.other]).map((name, index) => name || 'Player ' + (index + 1));
   if (data.solo) names[1] = 'Desk Rook';
   let dirty = true;
+  let nextRoundTimer;
 
   function publishState() {
     publish({...game.state(), ready: true, solo: data.solo, names});
+    if (game.phase === 'round') nextRoundTimer = setTimeout(advance, ROUND_RESULT_MS);
   }
 
   const frames = physicsFrames(now => {
@@ -50,17 +53,22 @@ export function createBrowserMatch(data, publish, playSounds) {
     return ['moving', 'drop'].includes(game.phase) || (data.solo && game.phase === 'aim' && game.turn === 1);
   });
 
+  function advance() {
+    if (!game.next()) return;
+    dirty = true;
+    frames.start();
+  }
+
   return {
     start: frames.start,
     shot(data) {
       if (game.shot(game.turn, data)) frames.start();
     },
     next() {
-      if (!game.next()) return;
-      dirty = true;
-      frames.start();
+      if (game.phase === 'won') advance();
     },
     dispose() {
+      clearTimeout(nextRoundTimer);
       frames.stop();
       game.dispose();
     },

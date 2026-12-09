@@ -47,7 +47,7 @@ let sentAimAt = -Infinity;
 let sharedAim = false;
 let queuedAim;
 let aimSendTimer;
-let rivalAim;
+let rivalAim = false;
 const roomStorageKey = 'pen-fight-room';
 const roomCodePattern = /^(?:[a-f0-9]{6}|[a-f0-9]{12})$/i;
 const shortRoomCode = /^[0-9]{6}$/;
@@ -331,6 +331,7 @@ function setPower(value) {
 function clearAim() {
   drag = undefined;
   keyboardAim = undefined;
+  rivalAim = false;
   arena?.clearAim();
   setPower(0);
   clearTimeout(aimSendTimer);
@@ -356,7 +357,7 @@ function shareAim(dx, dz) {
   const scale = Math.max(1, Math.hypot(dx, dz) / MAX_PULL);
   queuedAim = {dx: dx / scale, dz: dz / scale};
   if (aimSendTimer !== undefined) return;
-  const delay = 55 - (performance.now() - sentAimAt);
+  const delay = 40 - (performance.now() - sentAimAt);
   if (delay <= 0) flushAim();
   else aimSendTimer = setTimeout(flushAim, Math.ceil(delay));
 }
@@ -365,14 +366,14 @@ function flushAim() {
   aimSendTimer = undefined;
   if (!queuedAim || !socket.connected) return;
   sentAimAt = performance.now();
+  (sharedAim ? socket.volatile : socket).emit('aim', queuedAim);
   sharedAim = true;
-  socket.volatile.emit('aim', queuedAim);
   queuedAim = undefined;
 }
 
 function clearRivalAim() {
   if (!rivalAim) return;
-  rivalAim = undefined;
+  rivalAim = false;
   arena?.clearAim();
   setPower(0);
 }
@@ -423,7 +424,7 @@ function clearOnlineFlick() {
 function shootOnline(shot) {
   const flick = onlineFlick = {turn: state.turn};
   const player = session.player;
-  socket.timeout(2500).emit('shot', shot, (error, accepted) => {
+  socket.timeout(2500).emit('shot', {...shot, action: state.action}, (error, accepted) => {
     if (onlineFlick !== flick || (!error && accepted) || state.phase === 'moving') return;
     clearOnlineFlick();
     arena.update(state, player);
@@ -464,15 +465,14 @@ function showResult(next, previous) {
     (session.local || session.spectator ? winnerName + ' wins' : wonHere ? 'Victory' : 'Defeat') :
     (winnerName ? winnerName + ' scores' : 'Round drawn');
   get('result-description').textContent = done ? winnerName + ' takes the duel.' :
-    winnerName ? 'First to ' + next.target + ' wins.' : 'All pens fell. No point awarded.';
+    (winnerName ? '' : 'All pens fell. No point awarded. ') + 'Next round starts shortly.';
   get('result-score').textContent = next.score.join('  /  ');
   get('result').style.setProperty('--winner', teamInk[winner] ?? teamInk[0]);
-  get('next').firstChild.textContent = done ? 'Rematch ' : 'Next round ';
-  get('next').hidden = Boolean(session.spectator);
+  get('next').hidden = !done || Boolean(session.spectator);
   get('next').disabled = false;
   rematchPending = false;
   get('result').hidden = false;
-  (session.spectator ? get('result-exit') : get('next')).focus({preventScroll: true});
+  if (done) (session.spectator ? get('result-exit') : get('next')).focus({preventScroll: true});
 }
 
 function refreshHud(next) {
@@ -517,7 +517,7 @@ function refreshHud(next) {
       'Wait for your rival to flick.';
   } else if (next.phase === 'round' || next.phase === 'won') {
     label = next.phase === 'won' ? 'Match complete' : 'Round complete';
-    hint = 'Check the result to continue.';
+    hint = next.phase === 'won' ? 'Check the final score.' : 'Next round starts shortly.';
   }
   status.textContent = label;
   get('shot-hint').textContent = hint;
@@ -530,7 +530,7 @@ function receiveState(next) {
   if (next.phase !== 'aim' || previous?.turn !== next.turn || !playersConnected() || next.away?.[next.turn]) {
     clearRivalAim();
   }
-  if (onlineFlick && (next.turn !== onlineFlick.turn || next.phase === 'round' || next.phase === 'won')) {
+  if (onlineFlick && (next.turn !== onlineFlick.turn || ['round', 'won', 'drop'].includes(next.phase) || !playersConnected())) {
     clearOnlineFlick();
   }
   if (!onlineFlick?.stop) arena.update(next, session.local || session.spectator ? next.turn : session.player);
@@ -582,19 +582,25 @@ socket.on('aim', aim => {
   if (!session?.code || !state?.ready || state.phase !== 'aim' ||
       state.turn === session.player || !playersConnected() || onlineFlick) return;
   if (aim) {
-    rivalAim = aim;
+    rivalAim = true;
     const origin = state.pens[state.turn].p;
-    arena.rivalAim(origin, aim.dx, aim.dz, state.turn);
-    setPower(Math.hypot(aim.dx, aim.dz) / MAX_PULL);
+    arena.rivalAim(origin, aim.dx, aim.dz, state.turn, setPower);
   } else clearRivalAim();
   refreshHud(state);
 });
 socket.on('flick', shot => {
   if (!session?.code || !state?.ready || state.phase !== 'aim' ||
+      (shot.action !== undefined && shot.action !== state.action) ||
       state.turn !== shot.turn || session.player === shot.turn || onlineFlick) return;
-  const flick = onlineFlick = {turn: shot.turn};
+  const flick = onlineFlick = {turn: shot.turn, id: shot.id};
   clearRivalAim();
   showFlickPreview(flick, shot);
+});
+socket.on('flick-cancel', id => {
+  if (!onlineFlick || onlineFlick.id !== id || state?.phase !== 'aim') return;
+  clearOnlineFlick();
+  arena.update(state, session.spectator ? state.turn : session.player);
+  refreshHud(state);
 });
 socket.on('pen-sounds', cues => { if (session?.code) playPenSounds(cues); });
 socket.on('ended', message => { if (session?.code) leaveMatch('online', message); });
@@ -753,7 +759,7 @@ get('sound').onclick = async () => {
 };
 get('exit').onclick = get('result-exit').onclick = () => leaveMatch();
 get('next').onclick = () => {
-  if (!session || session.spectator || rematchPending || !playersConnected()) return;
+  if (!session || session.spectator || rematchPending || state?.phase !== 'won' || !playersConnected()) return;
   rematchPending = true;
   get('next').disabled = true;
   if (browserMatch) browserMatch.next();
