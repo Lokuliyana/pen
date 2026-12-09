@@ -8,6 +8,7 @@ const output = join(project, 'dist');
 const require = createRequire(import.meta.url);
 const three = join(dirname(require.resolve('three')), '..');
 const socketIO = join(dirname(require.resolve('socket.io')), '..');
+const rapier = dirname(require.resolve('@dimforge/rapier3d-compat'));
 
 const configuredURL = process.env.PUBLIC_GAME_SERVER_URL?.trim();
 let origin;
@@ -29,7 +30,9 @@ const vendorFiles = [
   [three, 'build/three.core.js', 'vendor/three/three.core.js'],
   [three, 'examples/jsm/loaders/GLTFLoader.js', 'vendor/addons/loaders/GLTFLoader.js'],
   [three, 'examples/jsm/utils/BufferGeometryUtils.js', 'vendor/addons/utils/BufferGeometryUtils.js'],
+  [three, 'examples/jsm/math/ConvexHull.js', 'vendor/addons/math/ConvexHull.js'],
   [three, 'LICENSE', 'vendor/three/LICENSE'],
+  [rapier, 'rapier.es.js', 'vendor/rapier/rapier.es.js'],
   [socketIO, 'client-dist/socket.io.min.js', 'socket.io/socket.io.js'],
   [socketIO, 'client-dist/socket.io.min.js.map', 'socket.io/socket.io.min.js.map'],
 ];

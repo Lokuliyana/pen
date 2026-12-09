@@ -31,6 +31,9 @@ let previewUnavailable = false;
 let arena;
 let session;
 let state;
+let browserMatch;
+let browserSimulation;
+let onlineFlick;
 let drag;
 let keyboardAim;
 let pending = false;
@@ -123,6 +126,10 @@ function select(type, feedback = true) {
 }
 
 function openGarage(nextMode, nextSeat = 0) {
+  browserSimulation ??= import('./browser-match.js').catch(() => {
+    browserSimulation = undefined;
+    return null;
+  });
   mode = nextMode;
   seat = nextSeat;
   show('garage');
@@ -171,7 +178,7 @@ function cancelSetup() {
   get('ready').disabled = false;
 }
 
-function enterMatch() {
+async function enterMatch() {
   if (pending) return;
   void unlockSound();
   names[seat] = get('player-name').value.trim();
@@ -179,7 +186,8 @@ function enterMatch() {
     openGarage('local', 1);
     return;
   }
-  if (!socket.connected) {
+  const inBrowser = mode === 'solo' || mode === 'local';
+  if (!inBrowser && !socket.connected) {
     setupError('Connecting to the game server. Try again in a moment.');
     return;
   }
@@ -200,6 +208,19 @@ function enterMatch() {
   pending = true;
   get('ready').disabled = true;
   const attempt = ++requestId;
+  if (inBrowser) {
+    const simulation = await browserSimulation;
+    if (attempt !== requestId) return;
+    cancelSetup();
+    if (!simulation) {
+      setupError('Could not load the match. Return to the menu and try again.');
+      return;
+    }
+    if (!startMatch({player: 0, local: data.local, solo: data.solo})) return;
+    browserMatch = simulation.createBrowserMatch(data, receiveState, playPenSounds);
+    browserMatch.start();
+    return;
+  }
   socket.timeout(5000).emit(joining ? 'join' : 'create', data, (error, response) => {
     if (attempt !== requestId) {
       if (!error && response?.code) socket.emit('leave');
@@ -211,27 +232,36 @@ function enterMatch() {
       setupError(error ? 'The server took too long to respond. Try again.' : response.error);
       return;
     }
-    session = response;
-    show('game', false);
-    try {
-      arena ??= createArena(get('arena'), {
-        pointerdown: startDrag,
-        pointermove: moveDrag,
-        pointerup: finishDrag,
-        pointercancel: clearAim,
-        lostpointercapture: clearAim,
-      });
-    } catch {
-      leaveMatch();
-      notify('The arena needs WebGL 2. Enable graphics acceleration to play.');
-    }
+    startMatch(response);
   });
+}
+
+function startMatch(response) {
+  session = response;
+  show('game', false);
+  try {
+    arena ??= createArena(get('arena'), {
+      pointerdown: startDrag,
+      pointermove: moveDrag,
+      pointerup: finishDrag,
+      pointercancel: clearAim,
+      lostpointercapture: clearAim,
+    });
+    return true;
+  } catch {
+    leaveMatch();
+    notify('The arena needs WebGL 2. Enable graphics acceleration to play.');
+    return false;
+  }
 }
 
 function leaveMatch(destination = 'title', message) {
   clearTimeout(versusTimer);
   sound.clear();
-  if (session && socket.connected) socket.emit('leave');
+  if (session?.code && socket.connected) socket.emit('leave');
+  browserMatch?.dispose();
+  browserMatch = undefined;
+  clearOnlineFlick();
   cancelSetup();
   session = undefined;
   state = undefined;
@@ -265,7 +295,7 @@ function clearAim() {
 }
 
 function canAim() {
-  return session && state?.ready && state.phase === 'aim' && get('versus').hidden &&
+  return session && !onlineFlick && state?.ready && state.phase === 'aim' && get('versus').hidden &&
     !controls.open && !cameraPicker.open && (session.local || state.turn === session.player);
 }
 
@@ -297,8 +327,37 @@ function moveDrag(event) {
 }
 
 function shoot(dx, dz, offset) {
-  if (canAim() && Math.hypot(dx, dz) >= MIN_PULL) socket.emit('shot', {dx, dz, offset});
+  const valid = canAim() && Math.hypot(dx, dz) >= MIN_PULL;
   clearAim();
+  if (!valid) return;
+  const shot = {dx, dz, offset};
+  if (browserMatch) browserMatch.shot(shot);
+  else shootOnline(shot);
+}
+
+function clearOnlineFlick() {
+  onlineFlick?.stop?.();
+  onlineFlick = undefined;
+}
+
+function shootOnline(shot) {
+  const flick = onlineFlick = {turn: state.turn};
+  const initialState = state;
+  const player = session.player;
+  socket.timeout(2500).emit('shot', shot, (error, accepted) => {
+    if (onlineFlick !== flick || (!error && accepted) || state.phase === 'moving') return;
+    clearOnlineFlick();
+    arena.update(state, player);
+    refreshHud(state);
+    if (error) notify('The server did not respond. Try the flick again.');
+  });
+  void browserSimulation?.then(simulation => {
+    if (onlineFlick !== flick || state.phase !== 'aim') return;
+    flick.stop = simulation?.previewFlick(initialState, shot, next => {
+      arena.update(next, player);
+      refreshHud(next);
+    });
+  });
 }
 
 function finishDrag(event) {
@@ -371,11 +430,14 @@ function refreshHud(next) {
   get('shot-hint').textContent = hint;
 }
 
-socket.on('state', next => {
+function receiveState(next) {
   if (!session || !arena) return;
   const previous = state;
   state = next;
-  arena.update(next, session.local ? next.turn : session.player);
+  if (onlineFlick && (next.turn !== onlineFlick.turn || next.phase === 'round' || next.phase === 'won')) {
+    clearOnlineFlick();
+  }
+  if (!onlineFlick?.stop) arena.update(next, session.local ? next.turn : session.player);
   refreshHud(next);
   get('lobby').hidden = next.ready;
   if (!next.ready) get('lobby-code').textContent = session.code;
@@ -389,17 +451,21 @@ socket.on('state', next => {
     get('result').hidden = true;
     rematchPending = false;
   }
-});
-socket.on('pen-sounds', cues => {
+}
+
+function playPenSounds(cues) {
   if (!session) return;
   for (const {kind, x, strength} of cues) {
     const pan = THREE.MathUtils.clamp(x / DESK_WIDTH, -.45, .45);
     void sound.play(kind, {strength, pan});
   }
-});
-socket.on('ended', message => leaveMatch('online', message));
+}
+
+socket.on('state', next => { if (session?.code) receiveState(next); });
+socket.on('pen-sounds', cues => { if (session?.code) playPenSounds(cues); });
+socket.on('ended', message => { if (session?.code) leaveMatch('online', message); });
 socket.on('disconnect', () => {
-  if (session) leaveMatch('title', 'Connection lost. Start a new match once you reconnect.');
+  if (session?.code) leaveMatch('title', 'Connection lost. Start a new match once you reconnect.');
 });
 
 for (const button of document.querySelectorAll('[data-mode]')) {
@@ -446,7 +512,8 @@ get('next').onclick = () => {
   if (!session || rematchPending) return;
   rematchPending = true;
   get('next').disabled = true;
-  socket.emit('next');
+  if (browserMatch) browserMatch.next();
+  else socket.emit('next');
 };
 function selectCamera(button) {
   arena?.setView(button.dataset.cameraView);

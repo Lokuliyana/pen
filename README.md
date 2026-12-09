@@ -1,5 +1,5 @@
 # Pen Fight
-A server-authoritative 3D classroom pen battle. Rapier keeps pen collisions level on the desk, then applies gravity once a pen's center crosses an edge. Pens can swivel and slide on the tabletop. Socket.IO synchronizes both browsers. Local mode also uses the server, so it works without internet once dependencies are installed.
+A 3D classroom pen battle. Rapier keeps pen collisions level on the desk, then applies gravity once a pen's center crosses an edge. Pens can swivel and slide on the tabletop. Solo and Local Versus run the simulation in the browser. For Online Room, the server decides turns and scores and Socket.IO synchronizes both players.
 
 ## Run on macOS, Windows or Linux
 Install Node.js 20 or newer. Open a terminal in this directory and run `npm install`, then `npm start`. Open http://localhost:3000 in a browser with WebGL 2. Choose Play Solo to face the CPU, Local Versus to play on one device, or Online Room to invite another player. For an online match, both browsers need to reach the same server. To play over a LAN, use the host's LAN address and allow port 3000 through its firewall.
@@ -34,7 +34,7 @@ Pull backward on your own pen to flick. Grab closer to either end to add spin. O
 - Floor clatter edited from [Pen dropped by Kapoios2026](https://commons.wikimedia.org/wiki/File:Pen_dropped.ogg), CC0.
 
 ## Validation and limitations
-Run `npm test` after installing dependencies. Physics constants are tuned for the game. The collider approximates each pen as a capsule, and clips and tips are decorative. Online rooms close when a player disconnects. All three modes need the Node server. Public deployment should add rate limiting, idle-room cleanup, monitoring and load testing.
+Run `npm test` after installing dependencies. Physics constants are tuned for the game. The collider approximates each pen as a capsule, and clips and tips are decorative. Online rooms close when a player disconnects. Public deployment should add rate limiting, idle-room cleanup, monitoring and load testing.
 
 ## V2: imported assets and pen profiles
 Four selectable individual GLB models supplied by the user: Jeremy (classic), Jarlan Perez (heavy), Poly by Google f3-XXzf_6Uv (grip), Poly by Google c8-OE_JtLxV (slim). Names are gameplay archetypes, not verified real materials. Original model licenses were not supplied; verify permissions before public distribution. Kenney Furniture Kit 2.0 CC0 license is included in public/assets. Mass controls how easily a pen launches and how strongly it reacts to a hit. Grip controls how quickly a pen stops sliding. Rebound controls how much pens spring apart on contact. Online choices are validated and applied on the server.

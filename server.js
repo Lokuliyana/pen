@@ -26,6 +26,7 @@ let gameLoop;
 app.use(express.static('public'));
 app.use('/vendor/three', express.static('node_modules/three/build'));
 app.use('/vendor/addons', express.static('node_modules/three/examples/jsm'));
+app.use('/vendor/rapier', express.static('node_modules/@dimforge/rapier3d-compat'));
 app.get('/health', (_, response) => response.json({ok: true}));
 
 function playerName(value) {
@@ -36,8 +37,9 @@ function isReady(room) {
   return room.local || room.solo || room.ids.length === 2;
 }
 
-function broadcast(room) {
-  io.to(room.code).emit('state', {
+function broadcast(room, transient = false) {
+  const recipients = io.to(room.code);
+  (transient ? recipients.volatile : recipients).emit('state', {
     ...room.game.state(),
     ready: isReady(room),
     names: room.names,
@@ -87,7 +89,6 @@ function createRoom(socket, data, acknowledge) {
     ids: [socket.id],
     names: [playerName(data.name) || 'Player 1', opponent],
     game: new Match(target, [validPen(data.pen), validPen(data.otherPen)]),
-    botDue: 0,
   };
 
   rooms.set(code, room);
@@ -117,38 +118,15 @@ function joinRoom(socket, data, acknowledge) {
   broadcast(room);
 }
 
-function shootAsBot(room) {
-  const game = room.game;
-  if (!room.solo || game.phase !== 'aim' || game.turn !== 1) {
-    room.botDue = 0;
-    return;
-  }
-  const now = Date.now();
-  if (!room.botDue) {
-    room.botDue = now + 950;
-    return;
-  }
-  if (now < room.botDue) return;
-
-  const rival = game.pens[0].translation();
-  const pen = game.pens[1].translation();
-  const dx = rival.x - pen.x;
-  const dz = rival.z - pen.z;
-  const distance = Math.hypot(dx, dz);
-  const angle = Math.atan2(dz, dx) + (Math.random() - .5) * .11;
-  const power = Math.min(1.5, .46 + distance * .25);
-  game.shot(1, {dx: Math.cos(angle) * power, dz: Math.sin(angle) * power, offset: 0});
-  room.botDue = 0;
-}
-
 io.on('connection', socket => {
   socket.on('create', (data, acknowledge) => createRoom(socket, data || {}, acknowledge));
   socket.on('join', (data, acknowledge) => joinRoom(socket, data || {}, acknowledge));
-  socket.on('shot', data => {
+  socket.on('shot', (data, acknowledge) => {
     const room = rooms.get(socket.data.code);
-    if (!room || !isReady(room)) return;
-    const player = room.local ? room.game.turn : room.ids.indexOf(socket.id);
-    room.game.shot(player, data);
+    const accepted = Boolean(room && isReady(room) &&
+      room.game.shot(room.local ? room.game.turn : room.ids.indexOf(socket.id), data));
+    if (accepted) broadcast(room);
+    if (typeof acknowledge === 'function') acknowledge(accepted);
   });
   socket.on('next', () => {
     const room = rooms.get(socket.data.code);
@@ -163,10 +141,12 @@ function tickRooms() {
   ticks++;
   for (const room of rooms.values()) {
     if (!isReady(room)) continue;
-    shootAsBot(room);
+    const previousPhase = room.game.phase;
+    if (room.solo) room.game.tickBot(performance.now());
     const sounds = room.game.tick();
     if (sounds?.length) io.to(room.code).emit('pen-sounds', sounds);
-    if (ticks % 4 === 0) broadcast(room);
+    if (room.game.phase !== previousPhase) broadcast(room);
+    else if (room.game.phase === 'moving' && ticks % 4 === 0) broadcast(room, true);
   }
 }
 
