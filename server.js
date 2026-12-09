@@ -1,6 +1,8 @@
 import express from 'express';
 import {createServer} from 'node:http';
 import {randomBytes} from 'node:crypto';
+import {resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {Server} from 'socket.io';
 import {Match} from './physics.js';
 import {validPen} from './public/profiles.js';
@@ -9,7 +11,7 @@ const app = express();
 const http = createServer(app);
 const browserOrigins = new Set((process.env.PEN_ALLOWED_ORIGINS ?? '').split(',')
   .map(origin => origin.trim()).filter(Boolean));
-const io = new Server(http, {
+const io = new Server({
   maxHttpBufferSize: 4096,
   cors: {origin: [...browserOrigins]},
   allowRequest({headers}, callback) {
@@ -19,6 +21,7 @@ const io = new Server(http, {
   },
 });
 const rooms = new Map();
+let gameLoop;
 
 app.use(express.static('public'));
 app.use('/vendor/three', express.static('node_modules/three/build'));
@@ -48,6 +51,10 @@ function leave(socket) {
   if (!room) return;
   room.game.dispose();
   rooms.delete(code);
+  if (rooms.size === 0) {
+    clearInterval(gameLoop);
+    gameLoop = undefined;
+  }
   for (const id of room.ids) {
     const player = io.sockets.sockets.get(id);
     if (!player) continue;
@@ -84,6 +91,7 @@ function createRoom(socket, data, acknowledge) {
   };
 
   rooms.set(code, room);
+  gameLoop ??= setInterval(tickRooms, 1000 / 120);
   socket.data.code = code;
   socket.join(code);
   acknowledge({code, player: 0, local, solo});
@@ -151,7 +159,7 @@ io.on('connection', socket => {
 });
 
 let ticks = 0;
-setInterval(() => {
+function tickRooms() {
   ticks++;
   for (const room of rooms.values()) {
     if (!isReady(room)) continue;
@@ -160,6 +168,13 @@ setInterval(() => {
     if (sounds?.length) io.to(room.code).emit('pen-sounds', sounds);
     if (ticks % 4 === 0) broadcast(room);
   }
-}, 1000 / 120);
+}
 
-http.listen(process.env.PORT || 3000, '0.0.0.0');
+export function attachGameServer(options) {
+  io.attach(http, options);
+  return http;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  attachGameServer().listen(process.env.PORT || 3000, '0.0.0.0');
+}

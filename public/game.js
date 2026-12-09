@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import {profiles} from './profiles.js';
 import {DESK_WIDTH, MIN_PULL, MAX_PULL} from './arena-config.js';
 import {classroomSounds} from './sounds.js';
-import {GAME_SERVER_URL} from './deployment.js';
+import {GAME_SERVER_URL, GAME_SOCKET_OPTIONS} from './deployment.js';
 import {DEFAULT_CAMERA_VIEW} from './cameras.js';
 import {createArena, createPreview, loadPens} from './stage.js';
 
 const get = id => document.getElementById(id);
-const socket = io(GAME_SERVER_URL);
+const socket = io(GAME_SERVER_URL, GAME_SOCKET_OPTIONS);
 const controls = get('instructions');
 const cameraPicker = get('camera-views');
 const cameraButtons = [...cameraPicker.querySelectorAll('[data-camera-view]')];

@@ -10,9 +10,6 @@ const three = join(dirname(require.resolve('three')), '..');
 const socketIO = join(dirname(require.resolve('socket.io')), '..');
 
 const configuredURL = process.env.PUBLIC_GAME_SERVER_URL?.trim();
-if (process.env.VERCEL === '1' && !configuredURL) {
-  throw new Error('Set PUBLIC_GAME_SERVER_URL to the HTTPS origin of the running Pen Fight server.');
-}
 let origin;
 if (configuredURL) {
   const url = new URL(configuredURL);
@@ -41,5 +38,10 @@ await Promise.all(vendorFiles.map(async ([root, source, destination]) => {
   await mkdir(dirname(target), {recursive: true});
   await cp(join(root, source), target);
 }));
-await writeFile(join(output, 'deployment.js'), 'export const GAME_SERVER_URL = ' + JSON.stringify(origin) + ';\n');
+const useVercelSocket = process.env.VERCEL === '1' && !origin;
+await writeFile(join(output, 'deployment.js'),
+  'export const GAME_SERVER_URL = ' + JSON.stringify(origin) + ';\n' +
+  'export const GAME_SOCKET_OPTIONS = ' + JSON.stringify(useVercelSocket ? {
+    path: '/api/game-socket', addTrailingSlash: false, transports: ['websocket'],
+  } : {}) + ';\n');
 console.log('Built the Pen Fight frontend in dist/.');

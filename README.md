@@ -6,6 +6,10 @@ Install Node.js 20 or newer. Open a terminal in this directory and run `npm inst
 
 ## Deploy
 
+### Vercel only
+
+Import the repository into Vercel with Fluid compute enabled. The included configuration builds the frontend and serves the Socket.IO endpoint on the same domain. Leave `PUBLIC_GAME_SERVER_URL` unset. This works on the Hobby plan. Function connections on Hobby can last up to five minutes, and online rooms are held in memory on the instance that created them. Players routed to different instances cannot join the same room.
+
 ### Vercel frontend and Node game server
 
 Pen Fight keeps the physics simulation and multiplayer rooms in memory on one Node server. Point the Vercel frontend at a persistent instance so both players can join the same room.
