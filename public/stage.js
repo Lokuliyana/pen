@@ -539,6 +539,7 @@ export function createArena(host, input) {
       cameraRig.hold(true);
       guide.update(...args);
     },
+    rivalAim: guide.update,
     holdAim() { cameraRig.hold(true); },
     clearAim() {
       cameraRig.hold(false);

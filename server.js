@@ -5,6 +5,7 @@ import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {Server} from 'socket.io';
 import {Match} from './physics.js';
+import {MAX_PULL} from './public/arena-config.js';
 import {validPen} from './public/profiles.js';
 
 const app = express();
@@ -21,6 +22,7 @@ const io = new Server({
   },
 });
 const rooms = new Map();
+const reconnectGrace = 120_000;
 let gameLoop;
 
 app.use(express.static('public'));
@@ -37,6 +39,10 @@ function isReady(room) {
   return room.local || room.solo || room.ids.length === 2;
 }
 
+function canPlay(room) {
+  return isReady(room) && room.ids.every(Boolean);
+}
+
 function broadcast(room, transient = false) {
   const recipients = io.to(room.code);
   (transient ? recipients.volatile : recipients).emit('state', {
@@ -44,15 +50,20 @@ function broadcast(room, transient = false) {
     ready: isReady(room),
     names: room.names,
     solo: room.solo,
+    connected: room.ids.map(Boolean),
+    away: room.away,
   });
 }
 
 function leave(socket) {
-  const code = socket.data.code;
-  const room = rooms.get(code);
-  if (!room) return;
+  const room = rooms.get(socket.data.code);
+  if (room) closeRoom(room, 'Your rival left the match.', socket.id);
+}
+
+function closeRoom(room, message, leavingId) {
   room.game.dispose();
-  rooms.delete(code);
+  rooms.delete(room.code);
+  room.expiry.forEach(clearTimeout);
   if (rooms.size === 0) {
     clearInterval(gameLoop);
     gameLoop = undefined;
@@ -60,11 +71,53 @@ function leave(socket) {
   for (const id of room.ids) {
     const player = io.sockets.sockets.get(id);
     if (!player) continue;
-    player.leave(code);
+    player.leave(room.code);
     player.data.code = null;
-    if (player !== socket) player.emit('ended', 'Your rival left the match.');
+    if (id !== leavingId) player.emit('ended', message);
   }
-  socket.data.code = null;
+}
+
+function disconnect(socket) {
+  const room = rooms.get(socket.data.code);
+  const player = room?.ids.indexOf(socket.id);
+  if (!room || player < 0) return;
+  if (room.local || room.solo) {
+    closeRoom(room);
+    return;
+  }
+  room.ids[player] = null;
+  room.away[player] = false;
+  room.expiry[player] = setTimeout(() => closeRoom(room, 'Your rival did not reconnect. The room expired.'), reconnectGrace);
+  room.expiry[player].unref();
+  broadcast(room);
+}
+
+function attachPlayer(room, socket, player, acknowledge) {
+  socket.data.code = room.code;
+  socket.join(room.code);
+  acknowledge({code: room.code, player, local: room.local, solo: room.solo, token: room.tokens[player]});
+  broadcast(room);
+}
+
+function resumeRoom(socket, data, acknowledge) {
+  if (typeof acknowledge !== 'function') return;
+  const room = rooms.get(data?.code);
+  const player = typeof data?.token === 'string' ? room?.tokens.indexOf(data.token) : -1;
+  if (!room || player < 0) return acknowledge({error: 'This room has expired. Create a new room and copy a new invite.'});
+  if (room.ids.includes(socket.id) && room.ids[player] !== socket.id) {
+    return acknowledge({error: 'This tab already has a seat in the room.'});
+  }
+  if (socket.data.code && socket.data.code !== room.code) leave(socket);
+  const previous = io.sockets.sockets.get(room.ids[player]);
+  if (previous && previous !== socket) {
+    previous.leave(room.code);
+    previous.data.code = null;
+    previous.emit('ended', 'This room was reopened in another tab.');
+  }
+  clearTimeout(room.expiry[player]);
+  room.ids[player] = socket.id;
+  room.away[player] = false;
+  attachPlayer(room, socket, player, acknowledge);
 }
 
 function createRoom(socket, data, acknowledge) {
@@ -87,16 +140,16 @@ function createRoom(socket, data, acknowledge) {
     local,
     solo,
     ids: [socket.id],
+    tokens: [randomBytes(24).toString('base64url')],
+    expiry: [],
+    away: [false],
     names: [playerName(data.name) || 'Player 1', opponent],
     game: new Match(target, [validPen(data.pen), validPen(data.otherPen)]),
   };
 
   rooms.set(code, room);
   gameLoop ??= setInterval(tickRooms, 1000 / 120);
-  socket.data.code = code;
-  socket.join(code);
-  acknowledge({code, player: 0, local, solo});
-  broadcast(room);
+  attachPlayer(room, socket, 0, acknowledge);
 }
 
 function joinRoom(socket, data, acknowledge) {
@@ -111,19 +164,41 @@ function joinRoom(socket, data, acknowledge) {
   room.game.types[1] = validPen(data.pen);
   room.game.reset();
   room.ids.push(socket.id);
+  room.tokens.push(randomBytes(24).toString('base64url'));
+  room.away.push(false);
   room.names[1] = playerName(data.name) || 'Player 2';
-  socket.data.code = code;
-  socket.join(code);
-  acknowledge({code, player: 1, local: false, solo: false});
-  broadcast(room);
+  attachPlayer(room, socket, 1, acknowledge);
 }
 
 io.on('connection', socket => {
   socket.on('create', (data, acknowledge) => createRoom(socket, data || {}, acknowledge));
   socket.on('join', (data, acknowledge) => joinRoom(socket, data || {}, acknowledge));
+  socket.on('resume', (data, acknowledge) => resumeRoom(socket, data, acknowledge));
+  socket.on('presence', (away, acknowledge) => {
+    const room = rooms.get(socket.data.code);
+    const player = room?.ids.indexOf(socket.id);
+    if (room && player >= 0 && typeof away === 'boolean' && room.away[player] !== away) {
+      room.away[player] = away;
+      if (away) socket.to(room.code).emit('aim', null);
+      broadcast(room);
+    }
+    if (typeof acknowledge === 'function') acknowledge();
+  });
+  socket.on('aim', data => {
+    const room = rooms.get(socket.data.code);
+    const player = room?.ids.indexOf(socket.id);
+    if (!room || !canPlay(room) || room.away[player] || room.game.turn !== player || room.game.phase !== 'aim') return;
+    if (data === null) return socket.to(room.code).emit('aim', null);
+    const {dx, dz} = data ?? {};
+    if (![dx, dz].every(Number.isFinite) || Math.hypot(dx, dz) > MAX_PULL + .001) return;
+    const now = performance.now();
+    if (now - (socket.data.lastAim ?? -Infinity) < 45) return;
+    socket.data.lastAim = now;
+    socket.to(room.code).volatile.emit('aim', {dx, dz});
+  });
   socket.on('shot', (data, acknowledge) => {
     const room = rooms.get(socket.data.code);
-    const accepted = Boolean(room && isReady(room) &&
+    const accepted = Boolean(room && canPlay(room) &&
       room.game.shot(room.local ? room.game.turn : room.ids.indexOf(socket.id), data));
     if (accepted) {
       socket.to(room.code).emit('flick', {turn: room.game.turn, dx: data.dx, dz: data.dz, offset: data.offset});
@@ -133,10 +208,10 @@ io.on('connection', socket => {
   });
   socket.on('next', () => {
     const room = rooms.get(socket.data.code);
-    if (room && isReady(room) && room.game.next()) broadcast(room);
+    if (room && canPlay(room) && room.game.next()) broadcast(room);
   });
   socket.on('leave', () => leave(socket));
-  socket.on('disconnect', () => leave(socket));
+  socket.on('disconnect', () => disconnect(socket));
 });
 
 let ticks = 0;

@@ -34,7 +34,7 @@ Pull backward on your own pen to flick. Grab closer to either end to add spin. O
 - Floor clatter edited from [Pen dropped by Kapoios2026](https://commons.wikimedia.org/wiki/File:Pen_dropped.ogg), CC0.
 
 ## Validation and limitations
-Run `npm test` after installing dependencies. Physics constants are tuned for the game. The collider approximates each pen as a capsule, and clips and tips are decorative. Online rooms close when a player disconnects. Public deployment should add rate limiting, idle-room cleanup, monitoring and load testing.
+Run `npm test` after installing dependencies. Physics constants are tuned for the game. The collider approximates each pen as a capsule, and clips and tips are decorative. Online rooms reserve each disconnected player's seat for up to two minutes on the same server instance. The original tab can resume after a brief disconnect or reload. Public deployment should add rate limiting, monitoring and load testing.
 
 ## V2: imported assets and pen profiles
 Four selectable individual GLB models supplied by the user: Jeremy (classic), Jarlan Perez (heavy), Poly by Google f3-XXzf_6Uv (grip), Poly by Google c8-OE_JtLxV (slim). Names are gameplay archetypes, not verified real materials. Original model licenses were not supplied; verify permissions before public distribution. Kenney Furniture Kit 2.0 CC0 license is included in public/assets. Mass controls how easily a pen launches and how strongly it reacts to a hit. Grip controls how quickly a pen stops sliding. Rebound controls how much pens spring apart on contact. Online choices are validated and applied on the server.

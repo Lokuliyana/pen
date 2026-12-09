@@ -34,6 +34,16 @@ let state;
 let browserMatch;
 let browserSimulation;
 let onlineFlick;
+let savedRoom;
+let reconnecting = false;
+let roomResume;
+let resumeFailures = 0;
+let sentAimAt = -Infinity;
+let sharedAim = false;
+let queuedAim;
+let aimSendTimer;
+let rivalAim;
+const roomStorageKey = 'pen-fight-room';
 let drag;
 let keyboardAim;
 let pending = false;
@@ -238,6 +248,7 @@ async function enterMatch() {
 
 function startMatch(response) {
   session = response;
+  if (response.token) storeRoom(response);
   show('game', false);
   try {
     arena ??= createArena(get('arena'), {
@@ -247,6 +258,7 @@ function startMatch(response) {
       pointercancel: clearAim,
       lostpointercapture: clearAim,
     });
+    if (response.token) sendPresence();
     return true;
   } catch {
     leaveMatch();
@@ -259,9 +271,15 @@ function leaveMatch(destination = 'title', message) {
   clearTimeout(versusTimer);
   sound.clear();
   if (session?.code && socket.connected) socket.emit('leave');
+  if (session?.code || reconnecting) storeRoom();
+  roomResume = undefined;
+  resumeFailures = 0;
+  reconnecting = false;
+  get('reconnecting').hidden = true;
   browserMatch?.dispose();
   browserMatch = undefined;
   clearOnlineFlick();
+  clearRivalAim();
   cancelSetup();
   session = undefined;
   state = undefined;
@@ -292,11 +310,48 @@ function clearAim() {
   keyboardAim = undefined;
   arena?.clearAim();
   setPower(0);
+  clearTimeout(aimSendTimer);
+  aimSendTimer = undefined;
+  queuedAim = undefined;
+  if (sharedAim && socket.connected) socket.emit('aim', null);
+  sentAimAt = -Infinity;
+  sharedAim = false;
 }
 
 function canAim() {
   return session && !onlineFlick && state?.ready && state.phase === 'aim' && get('versus').hidden &&
+    playersConnected() &&
     !controls.open && !cameraPicker.open && (session.local || state.turn === session.player);
+}
+
+function playersConnected() {
+  return !session?.code || (socket.connected && !reconnecting && !state?.connected?.includes(false));
+}
+
+function shareAim(dx, dz) {
+  if (!session?.code || !socket.connected) return;
+  const scale = Math.max(1, Math.hypot(dx, dz) / MAX_PULL);
+  queuedAim = {dx: dx / scale, dz: dz / scale};
+  if (aimSendTimer !== undefined) return;
+  const delay = 55 - (performance.now() - sentAimAt);
+  if (delay <= 0) flushAim();
+  else aimSendTimer = setTimeout(flushAim, Math.ceil(delay));
+}
+
+function flushAim() {
+  aimSendTimer = undefined;
+  if (!queuedAim || !socket.connected) return;
+  sentAimAt = performance.now();
+  sharedAim = true;
+  socket.volatile.emit('aim', queuedAim);
+  queuedAim = undefined;
+}
+
+function clearRivalAim() {
+  if (!rivalAim) return;
+  rivalAim = undefined;
+  arena?.clearAim();
+  setPower(0);
 }
 
 function startDrag(event) {
@@ -313,6 +368,7 @@ function startDrag(event) {
   clearAim();
   drag = {point, offset, pointer: event.pointerId};
   arena.holdAim();
+  shareAim(0, 0);
   arena.canvas.setPointerCapture(event.pointerId);
 }
 
@@ -324,6 +380,7 @@ function moveDrag(event) {
   const dz = drag.point.z - point.z;
   setPower(Math.hypot(dx, dz) / MAX_PULL);
   arena.aim(drag.point, dx, dz, state.turn);
+  shareAim(dx, dz);
 }
 
 function shoot(dx, dz, offset) {
@@ -404,7 +461,8 @@ function showResult(next, previous) {
 }
 
 function refreshHud(next) {
-  const markup = JSON.stringify([next.phase, next.turn, next.round, next.score, next.target, next.names, next.types, next.ready]);
+  const markup = JSON.stringify([next.phase, next.turn, next.round, next.score, next.target, next.names,
+    next.types, next.ready, next.connected, next.away, Boolean(rivalAim)]);
   if (markup === readyMarkup) return;
   readyMarkup = markup;
   for (const [index, id] of ['left', 'right'].entries()) {
@@ -423,10 +481,17 @@ function refreshHud(next) {
   if (!next.ready) {
     label = 'Waiting for rival';
     hint = 'Share your private room to start.';
+  } else if (next.connected?.includes(false)) {
+    label = 'Rival reconnecting';
+    hint = 'Your match will resume when they return.';
   } else if (next.phase === 'aim') {
     const yourTurn = session.local || session.player === next.turn;
-    label = session.local ? next.names[next.turn] + ' to flick' : yourTurn ? 'Your turn' : next.names[next.turn] + ' is aiming';
-    hint = yourTurn ? 'Drag back and release. Use the ends for spin.' : 'Wait for your rival to flick.';
+    const rivalAway = next.away?.[1 - session.player];
+    label = session.local ? next.names[next.turn] + ' to flick' : yourTurn ? 'Your turn' :
+      next.names[next.turn] + (rivalAim ? ' is aiming' : rivalAway ? ' is away' : ' to flick');
+    hint = rivalAim ? 'Watch your rival line up the shot.' : yourTurn ?
+      (rivalAway ? 'Your rival switched away from the game.' : 'Drag back and release. Use the ends for spin.') :
+      'Wait for your rival to flick.';
   } else if (next.phase === 'round' || next.phase === 'won') {
     label = next.phase === 'won' ? 'Match complete' : 'Round complete';
     hint = 'Check the result to continue.';
@@ -439,6 +504,9 @@ function receiveState(next) {
   if (!session || !arena) return;
   const previous = state;
   state = next;
+  if (next.phase !== 'aim' || previous?.turn !== next.turn || !playersConnected() || next.away?.[1 - session.player]) {
+    clearRivalAim();
+  }
   if (onlineFlick && (next.turn !== onlineFlick.turn || next.phase === 'round' || next.phase === 'won')) {
     clearOnlineFlick();
   }
@@ -446,12 +514,14 @@ function receiveState(next) {
   refreshHud(next);
   get('lobby').hidden = next.ready;
   if (!next.ready) get('lobby-code').textContent = session.code;
-  if (next.ready && (!previous?.ready || (previous.phase === 'won' && next.phase === 'aim'))) showVersus(next);
-  if (previous?.phase !== next.phase || previous.turn !== next.turn) {
+  if (next.ready && playersConnected() && next.phase === 'aim' &&
+      (!previous?.ready || previous.phase === 'won')) showVersus(next);
+  if (previous?.phase !== next.phase || previous.turn !== next.turn || !playersConnected()) {
     clearAim();
   }
   if (['round', 'won'].includes(next.phase)) {
     if (previous?.phase !== next.phase) showResult(next, previous ?? next);
+    get('next').disabled = rematchPending || !playersConnected();
   } else {
     get('result').hidden = true;
     rematchPending = false;
@@ -467,17 +537,98 @@ function playPenSounds(cues) {
 }
 
 socket.on('state', next => { if (session?.code) receiveState(next); });
+socket.on('aim', aim => {
+  if (!session?.code || !state?.ready || state.phase !== 'aim' ||
+      state.turn === session.player || !playersConnected() || onlineFlick) return;
+  if (aim) {
+    rivalAim = aim;
+    const origin = state.pens[state.turn].p;
+    arena.rivalAim(origin, aim.dx, aim.dz, state.turn);
+    setPower(Math.hypot(aim.dx, aim.dz) / MAX_PULL);
+  } else clearRivalAim();
+  refreshHud(state);
+});
 socket.on('flick', shot => {
   if (!session?.code || !state?.ready || state.phase !== 'aim' ||
       state.turn !== shot.turn || session.player === shot.turn || onlineFlick) return;
   const flick = onlineFlick = {turn: shot.turn};
+  clearRivalAim();
   showFlickPreview(flick, shot);
 });
 socket.on('pen-sounds', cues => { if (session?.code) playPenSounds(cues); });
 socket.on('ended', message => { if (session?.code) leaveMatch('online', message); });
 socket.on('disconnect', () => {
-  if (session?.code) leaveMatch('title', 'Connection lost. Start a new match once you reconnect.');
+  if (!session?.code) return;
+  if (!session.token) return leaveMatch('title', 'Connection lost. Start a new match once you reconnect.');
+  roomResume = undefined;
+  clearOnlineFlick();
+  clearRivalAim();
+  clearAim();
+  reconnecting = true;
+  rematchPending = false;
+  get('reconnecting').hidden = false;
 });
+
+function storeRoom(room) {
+  savedRoom = room && {code: room.code, token: room.token};
+  try {
+    if (savedRoom) sessionStorage.setItem(roomStorageKey, JSON.stringify(savedRoom));
+    else sessionStorage.removeItem(roomStorageKey);
+  } catch {
+    // The current tab can still reconnect if browser storage is unavailable.
+  }
+}
+
+function resumeRoom() {
+  if (!socket.connected || document.hidden || !savedRoom || roomResume) return;
+  reconnecting = true;
+  get('reconnecting').hidden = false;
+  const attempt = roomResume = {};
+  socket.timeout(4500).emit('resume', savedRoom, (error, response) => {
+    if (roomResume !== attempt) return;
+    roomResume = undefined;
+    if (error && !socket.connected) return;
+    if (error || response?.error) {
+      if (++resumeFailures < 3) {
+        socket.disconnect().connect();
+        return;
+      }
+      leaveMatch('online', response?.error || 'Could not reconnect to the room. Create a new invite.');
+      return;
+    }
+    resumeFailures = 0;
+    reconnecting = false;
+    get('reconnecting').hidden = true;
+    if (!session) startMatch(response);
+    else sendPresence();
+  });
+}
+
+function sendPresence(checkConnection = false) {
+  if (!session?.token || !socket.connected || reconnecting) return;
+  if (!checkConnection) {
+    socket.emit('presence', document.hidden);
+    return;
+  }
+  const id = socket.id;
+  socket.timeout(2500).emit('presence', false, error => {
+    if (error && session?.token && socket.connected && socket.id === id && !document.hidden) {
+      socket.disconnect().connect();
+    }
+  });
+}
+
+function handleVisibility() {
+  if (document.hidden) {
+    clearAim();
+    sendPresence();
+  } else if (reconnecting || (!session && savedRoom)) resumeRoom();
+  else sendPresence(true);
+}
+
+socket.on('connect', resumeRoom);
+document.addEventListener('visibilitychange', handleVisibility);
+window.addEventListener('pageshow', handleVisibility);
 
 for (const button of document.querySelectorAll('[data-mode]')) {
   button.onclick = () => {
@@ -520,7 +671,7 @@ get('sound').onclick = async () => {
 };
 get('exit').onclick = get('result-exit').onclick = () => leaveMatch();
 get('next').onclick = () => {
-  if (!session || rematchPending) return;
+  if (!session || rematchPending || !playersConnected()) return;
   rematchPending = true;
   get('next').disabled = true;
   if (browserMatch) browserMatch.next();
@@ -597,10 +748,22 @@ document.addEventListener('keydown', event => {
   }
   setPower(keyboardAim.power);
   arena.aim(pen, dx, dz, state.turn);
+  shareAim(dx, dz);
 });
 
 const inviteCode = new URLSearchParams(location.search).get('room');
-if (inviteCode && /^[a-f0-9]{6}$/i.test(inviteCode)) {
+try {
+  const stored = JSON.parse(sessionStorage.getItem(roomStorageKey));
+  if (stored?.token && /^[A-F0-9]{6}$/.test(stored.code) && (!inviteCode || stored.code === inviteCode.toUpperCase())) {
+    savedRoom = stored;
+    reconnecting = true;
+    get('reconnecting').hidden = false;
+    resumeRoom();
+  }
+} catch {
+  // A room invite still works when this browser cannot read saved state.
+}
+if (!savedRoom && inviteCode && /^[a-f0-9]{6}$/i.test(inviteCode)) {
   get('room-input').value = inviteCode;
   openGarage('join');
 }
