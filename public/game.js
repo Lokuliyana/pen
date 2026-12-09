@@ -7,6 +7,8 @@ import {DEFAULT_CAMERA_VIEW} from './cameras.js';
 import {createArena, createPreview, loadPens} from './stage.js';
 
 const get = id => document.getElementById(id);
+const roomInput = get('room-input');
+const roomInputBoxes = [...get('room-input-boxes').children];
 const socket = io(GAME_SERVER_URL, GAME_SOCKET_OPTIONS);
 const controls = get('instructions');
 const cameraPicker = get('camera-views');
@@ -39,6 +41,7 @@ let onlineFlick;
 let savedRoom;
 let reconnecting = false;
 let roomResume;
+let roomToJoin = '';
 let resumeFailures = 0;
 let sentAimAt = -Infinity;
 let sharedAim = false;
@@ -47,6 +50,7 @@ let aimSendTimer;
 let rivalAim;
 const roomStorageKey = 'pen-fight-room';
 const roomCodePattern = /^(?:[a-f0-9]{6}|[a-f0-9]{12})$/i;
+const shortRoomCode = /^[0-9]{6}$/;
 let drag;
 let keyboardAim;
 let pending = false;
@@ -230,7 +234,7 @@ async function enterMatch(watch = false) {
     target: Number(document.querySelector('[name=target]:checked').value),
     local: mode === 'local',
     solo: mode === 'solo',
-    code: get('room-input').value.trim(),
+    code: roomToJoin,
   };
   setupError();
   pending = true;
@@ -533,7 +537,7 @@ function receiveState(next) {
   refreshHud(next);
   get('lobby').hidden = next.ready || Boolean(session.spectator);
   if (!next.ready && !session.spectator) {
-    get('lobby-code').textContent = session.code;
+    showLobbyCode(session.code);
     get('lobby-seats').textContent = next.names.filter(Boolean).length + ' of ' + next.types.length + ' seats filled. Share the invite to start.';
   }
   if (next.ready && next.phase === 'drop' && (!previous?.ready || previous.phase !== 'drop')) void sound.play('bell');
@@ -547,6 +551,22 @@ function receiveState(next) {
     get('result').hidden = true;
     rematchPending = false;
   }
+}
+
+function showLobbyCode(code) {
+  const output = get('lobby-code');
+  if (output.textContent === code) return;
+  const boxed = shortRoomCode.test(code);
+  output.classList.toggle('code-boxes', boxed);
+  if (!boxed) {
+    output.textContent = code;
+    return;
+  }
+  output.replaceChildren(...Array.from(code, digit => {
+    const box = document.createElement('span');
+    box.textContent = digit;
+    return box;
+  }));
 }
 
 function playPenSounds(cues) {
@@ -663,8 +683,47 @@ for (const button of document.querySelectorAll('[data-mode]')) {
 for (const button of document.querySelectorAll('[data-back]')) button.onclick = () => show(button.dataset.back);
 get('home').onclick = () => leaveMatch();
 get('create-room').onclick = () => openGarage('create');
+
+function renderRoomInput() {
+  const start = Math.min(roomInput.selectionStart, 5);
+  const end = Math.max(start + 1, roomInput.selectionEnd);
+  roomInputBoxes.forEach((box, index) => {
+    box.textContent = roomInput.value[index] ?? '';
+    box.dataset.active = String(index >= start && index < end);
+  });
+}
+
+roomInput.addEventListener('input', () => {
+  const digits = roomInput.value.replace(/[^0-9]/g, '');
+  if (roomInput.value !== digits) {
+    const position = roomInput.value.slice(0, roomInput.selectionStart).replace(/[^0-9]/g, '').length;
+    roomInput.value = digits;
+    roomInput.setSelectionRange(position, position);
+  }
+  renderRoomInput();
+});
+roomInput.addEventListener('paste', event => {
+  const pasted = event.clipboardData.getData('text').trim();
+  if (!/^[0-9\s-]+$/.test(pasted)) return;
+  const digits = pasted.replace(/[^0-9]/g, '');
+  if (shortRoomCode.test(digits)) {
+    event.preventDefault();
+    roomInput.value = digits;
+    renderRoomInput();
+  }
+});
+for (const event of ['focus', 'select', 'keyup']) roomInput.addEventListener(event, renderRoomInput);
+roomInput.addEventListener('click', event => {
+  if (event.detail === 1 && roomInput.selectionStart === roomInput.selectionEnd) {
+    const box = roomInputBoxes.findIndex(slot => event.clientX < slot.getBoundingClientRect().right);
+    const position = Math.min(box < 0 ? 6 : box, roomInput.value.length);
+    roomInput.setSelectionRange(position, position);
+  }
+  renderRoomInput();
+});
 get('join-form').onsubmit = event => {
   event.preventDefault();
+  roomToJoin = roomInput.value;
   openGarage('join');
 };
 get('garage-back').onclick = () => {
@@ -791,7 +850,11 @@ try {
   // A room invite still works when this browser cannot read saved state.
 }
 if (!savedRoom && inviteCode && roomCodePattern.test(inviteCode)) {
-  get('room-input').value = inviteCode;
+  roomToJoin = inviteCode.toUpperCase();
+  if (shortRoomCode.test(roomToJoin)) {
+    roomInput.value = roomToJoin;
+    renderRoomInput();
+  }
   openGarage('join');
 }
 loadPens();

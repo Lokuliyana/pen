@@ -1,6 +1,6 @@
 import express from 'express';
 import {createServer} from 'node:http';
-import {randomBytes} from 'node:crypto';
+import {randomBytes, randomInt} from 'node:crypto';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {Server} from 'socket.io';
@@ -191,7 +191,7 @@ async function createRoom(socket, data, acknowledge) {
   const seats = [makeSeat(socket, data, 0)];
   const types = [seats[0].pen, ...Array(count - 1).fill('classic')];
   for (let attempt = 0; attempt < 5; attempt++) {
-    const code = randomBytes(6).toString('hex').toUpperCase();
+    const code = String(randomInt(1_000_000)).padStart(6, '0');
     if (rooms.has(code)) continue;
     const record = {
       code, count, seats, checkpoint: newCheckpoint(target, types),

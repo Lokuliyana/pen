@@ -72,9 +72,14 @@
         <h2 id="online-heading">Find a rival</h2>
         <button id="create-room" class="action primary">Create private room <span aria-hidden="true">↗</span></button>
         <form id="join-form">
-          <label for="room-input">Invitation code</label>
+          <label for="room-input">6-digit room code</label>
           <div class="join-fields">
-            <input id="room-input" maxlength="12" pattern="(?:[A-Fa-f0-9]{6}|[A-Fa-f0-9]{12})" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Room code" required>
+            <div class="code-entry">
+              <input id="room-input" maxlength="6" pattern="[0-9]{6}" inputmode="numeric" autocomplete="off" required>
+              <div class="code-boxes" id="room-input-boxes" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span><span></span>
+              </div>
+            </div>
             <button class="action" type="submit">Join room <span aria-hidden="true">↗</span></button>
           </div>
         </form>

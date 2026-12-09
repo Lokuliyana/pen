@@ -98,12 +98,22 @@ h2 { font-size: clamp(2.75rem, 7vw, 6.25rem); letter-spacing: -.015em; line-heig
 .online-content .action { width: 100%; }
 .online-content form { margin-top: 26px; }
 .online-content label, .player-config label, .match-length legend { display: block; color: var(--muted); margin-bottom: 8px; font: 700 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; }
-.join-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.join-fields { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 10px; }
 input:not([type=radio]) {
   background: #fffaf0; color: var(--ink); border: 1px solid var(--line);
   padding: 0 13px; min-height: 46px; border-radius: 0; min-width: 0; width: 100%;
 }
-#room-input { text-transform: uppercase; font-family: var(--mono); letter-spacing: .17em; }
+.code-entry { position: relative; min-width: 0; }
+#room-input { position: absolute; inset: 0; z-index: 1; height: 100%; opacity: 0; text-align: center; }
+.code-boxes { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; }
+.code-boxes span {
+  display: grid; place-items: center; min-height: 48px; border: 1px solid var(--line);
+  background: #fffaf0; font: 700 clamp(1rem, 4vw, 1.3rem) var(--mono); font-variant-numeric: tabular-nums;
+}
+.code-entry:hover .code-boxes span { border-color: #a08d70; }
+.code-entry:focus-within .code-boxes span[data-active=true] {
+  border-color: var(--blue); box-shadow: inset 0 -2px var(--blue); background: #e7eef9;
+}
 .garage { --pen-color: var(--blue); max-width: 1720px; margin: auto; }
 .screen-heading { display: flex; align-items: end; justify-content: space-between; margin-bottom: 18px; }
 .screen-heading h2 { font-size: clamp(2.35rem, 5vw, 4.5rem); }
@@ -219,6 +229,7 @@ input:not([type=radio]) {
 .overlay-card .utility { margin-top: 8px; }
 .room-code, .final-score { display: block; color: var(--winner,var(--blue)); font: 900 clamp(1.8rem,4vw,3rem) var(--mono); letter-spacing: .14em; margin: 12px 0 0; }
 .room-code { font-size: clamp(1.25rem,4.5vw,2.1rem); }
+.room-code.code-boxes { display: grid; max-width: 300px; margin-inline: auto; letter-spacing: 0; }
 .notification { position: fixed; z-index: 7; left: 50%; bottom: 15px; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 12px 16px; color: var(--ink); background: #fff2d7; border: 1px solid #a08d70; font-size: .85rem; }
 dialog { width: min(540px,calc(100% - 28px)); max-height: calc(100svh - 28px); padding: 0; color: var(--ink); border: 1px solid var(--line); border-top: 3px solid var(--blue); background: var(--paper-lines), #fffaed; }
 dialog::backdrop { background: #3a34278a; backdrop-filter: blur(6px); }
