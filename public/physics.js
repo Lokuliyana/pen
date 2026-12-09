@@ -16,7 +16,9 @@ const TABLE_HEIGHT = .11;
 const QUIET_SECONDS = .28;
 const MAX_SHOT_SECONDS = 4.5;
 const HIT_FORCE_THRESHOLD = 8;
-const DROP_SECONDS = .65;
+const DROP_FALL_SECONDS = .50;
+const DROP_SCATTER_SECONDS = .58;
+const DROP_SECONDS = DROP_FALL_SECONDS + DROP_SCATTER_SECONDS;
 // On-desk pens use forgiving horizontal contacts. Falling hulls interact with furniture instead.
 const TABLETOP_PEN = 0x00010001;
 const FALLING_PEN = 0x00020004;
@@ -54,6 +56,24 @@ function startingPens(count, scatter) {
     const [x, z] = slots[(index + shift) % count];
     return {x: x + (Math.random() - .5) * .52, z: z + (Math.random() - .5) * .42, angle: Math.random() * Math.PI * 2};
   });
+}
+
+function dropPose(x, y, z, rotation, index, count, elapsed, bundleYaw) {
+  const fall = Math.min(1, elapsed / DROP_FALL_SECONDS);
+  const scatter = Math.min(1, Math.max(0, (elapsed - DROP_FALL_SECONDS) / DROP_SCATTER_SECONDS));
+  const roll = 1 - Math.pow(1 - scatter, 3);
+  const offset = (index - (count - 1) / 2) * .18;
+  const startX = Math.sin(bundleYaw) * offset;
+  const startZ = Math.cos(bundleYaw) * offset;
+  const bounce = .22 * Math.sin(scatter * Math.PI * 2) * (1 - scatter) ** 2;
+  const height = 1.25 * (1 - fall * fall) + Math.max(0, bounce);
+  const finalYaw = 2 * Math.atan2(rotation.y, rotation.w);
+  const turn = Math.atan2(Math.sin(finalYaw - bundleYaw), Math.cos(finalYaw - bundleYaw));
+  const yaw = (bundleYaw + turn * roll) / 2;
+  return {
+    p: {x: startX + (x - startX) * roll, y: y + height, z: startZ + (z - startZ) * roll},
+    q: {x: 0, y: Math.sin(yaw), z: 0, w: Math.cos(yaw)},
+  };
 }
 
 export class Match {
@@ -259,8 +279,10 @@ export class Match {
 
   tick() {
     if (this.phase === 'drop') {
+      const falling = this.dropElapsed < DROP_FALL_SECONDS;
       this.dropElapsed += DT;
       if (this.dropElapsed >= DROP_SECONDS) this.phase = 'aim';
+      if (falling && this.dropElapsed >= DROP_FALL_SECONDS) return [{kind: 'hit', x: 0, strength: .65}];
       return;
     }
     if (this.phase !== 'moving') return;
@@ -364,18 +386,18 @@ export class Match {
   }
 
   state() {
+    const firstRotation = this.phase === 'drop' ? this.pens[0].rotation() : null;
+    const bundleYaw = firstRotation ? 2 * Math.atan2(firstRotation.y, firstRotation.w) : 0;
     return {
       types: this.types.slice(),
       pens: this.pens.map((body, index) => {
         const {x, y, z} = body.translation();
         const visibleY = this.offDesk[index] ? y : y - TABLE_HEIGHT + penHulls[this.types[index]].height;
+        const rotation = body.rotation();
         if (this.phase === 'drop') {
-          const progress = Math.min(1, this.dropElapsed / DROP_SECONDS);
-          const spread = .86 + progress * .14;
-          const height = 1.14 * (1 - progress * progress) + .035 * Math.sin(progress * Math.PI * 4) * progress;
-          return {p: {x: x * spread, y: visibleY + height, z: z * spread}, q: body.rotation()};
+          return dropPose(x, visibleY, z, rotation, index, this.pens.length, this.dropElapsed, bundleYaw);
         }
-        return {p: {x, y: visibleY, z}, q: body.rotation()};
+        return {p: {x, y: visibleY, z}, q: rotation};
       }),
       fallen: this.fallen.slice(),
       score: this.score.slice(),

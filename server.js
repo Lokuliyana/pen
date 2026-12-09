@@ -173,13 +173,12 @@ function makeSeat(socket, data, index) {
   };
 }
 
-function attach(socket, room, player, spectator, acknowledge) {
+function attach(socket, room, player, spectator) {
   const {code, seats} = room.record;
   socket.data.code = code;
   socket.data.away = false;
   socket.join(code);
-  acknowledge({code, player, spectator, durable: durableRooms, token: spectator ? undefined : seats[player].token});
-  emitState(room);
+  return {code, player, spectator, durable: durableRooms, token: spectator ? undefined : seats[player].token};
 }
 
 function roomCode(data) {
@@ -187,7 +186,7 @@ function roomCode(data) {
   return /^(?:[A-F0-9]{6}|[A-F0-9]{12})$/.test(code) ? code : undefined;
 }
 
-async function createRoom(socket, data, acknowledge) {
+async function createRoom(socket, data) {
   if (rooms.size >= 200) return {error: 'Server busy. Try again in a moment.'};
   await depart(socket, true);
   const count = [2, 3, 4].includes(data.count) ? data.count : 2;
@@ -203,8 +202,7 @@ async function createRoom(socket, data, acknowledge) {
     };
     try {
       const etag = await saveRoomRecord(record);
-      attach(socket, restoreRoom(record, etag), 0, false, acknowledge);
-      return;
+      return attach(socket, restoreRoom(record, etag), 0, false);
     } catch (error) {
       if (!(error instanceof RoomConflict)) throw error;
     }
@@ -212,7 +210,7 @@ async function createRoom(socket, data, acknowledge) {
   return {error: 'Could not open the room. Try again.'};
 }
 
-async function joinRoom(socket, data, acknowledge) {
+async function joinRoom(socket, data) {
   const code = roomCode(data);
   if (!code) return {error: 'Enter a valid room code.'};
   if (socket.data.code && socket.data.code !== code) await depart(socket, true);
@@ -222,8 +220,7 @@ async function joinRoom(socket, data, acknowledge) {
     if (data.watch || ready(room)) {
       const viewers = io.sockets.adapter.rooms.get(code)?.size ?? 0;
       if (viewers >= 32) return {error: 'This room has reached its spectator limit.'};
-      attach(socket, room, null, true, acknowledge);
-      return;
+      return attach(socket, room, null, true);
     }
     const index = record.seats.length;
     const seats = [...record.seats, makeSeat(socket, data, index)];
@@ -233,11 +230,11 @@ async function joinRoom(socket, data, acknowledge) {
     const updated = await commit(room, {
       seats, checkpoint, action: record.action + 1, playAt: seats.length === record.count ? Date.now() + 150 : null,
     });
-    attach(socket, updated, index, false, acknowledge);
+    return attach(socket, updated, index, false);
   });
 }
 
-async function resumeRoom(socket, data, acknowledge) {
+async function resumeRoom(socket, data) {
   const code = roomCode(data);
   if (!code || typeof data.token !== 'string') return {error: 'This room is no longer available.'};
   if (socket.data.code && socket.data.code !== code) await depart(socket, true);
@@ -257,7 +254,7 @@ async function resumeRoom(socket, data, acknowledge) {
       replaced.data.code = null;
       replaced.emit('ended', 'This room was reopened in another tab.');
     }
-    attach(socket, updated, player, false, acknowledge);
+    return attach(socket, updated, player, false);
   });
 }
 
@@ -324,11 +321,13 @@ async function advanceRound(room) {
   emitState(await commit(room, {checkpoint, action: record.action + 1, playAt: Date.now() + 150, flick: null}));
 }
 
-async function nextRound(socket) {
-  if (!socket.data.code) return;
-  await withRoom(socket.data.code, async room => {
-    if (currentPlayer(socket, room) < 0 || !canPlay(room) || room.game.phase !== 'won') return;
+async function nextRound(socket, data) {
+  if (!socket.data.code) return false;
+  return withRoom(socket.data.code, async room => {
+    if ((data.action !== undefined && data.action !== room.record.action) ||
+        currentPlayer(socket, room) < 0 || !canPlay(room) || room.game.phase !== 'won') return false;
     await advanceRound(room);
+    return true;
   });
 }
 
@@ -337,16 +336,35 @@ function reportRoomError(error, acknowledge) {
   acknowledge?.({error: 'Room storage is temporarily unavailable. Please try again.'});
 }
 
+function handleGameRequest(socket, event, handle, {roomSetup = false} = {}) {
+  let previous;
+  socket.on(event, (data, acknowledge) => {
+    if (roomSetup && typeof acknowledge !== 'function') return;
+    const id = data?.request;
+    const tracked = Number.isSafeInteger(id);
+    const retry = tracked && previous?.id === id;
+    const response = retry ? previous.response : handle(socket, data ?? {});
+    if (tracked && !retry) previous = {id, response};
+
+    void response.then(result => {
+      if (typeof acknowledge === 'function') acknowledge(roomSetup ? result : result === true);
+      const room = rooms.get(socket.data.code);
+      if (!room || (roomSetup ? result?.code !== room.record.code : !retry || result !== true)) return;
+      // A retrying tab may have missed the state sent after its original acknowledgement.
+      emitState(room, retry ? socket : undefined);
+    }).catch(error => {
+      reportRoomError(error, roomSetup ? acknowledge : undefined);
+      if (!roomSetup && typeof acknowledge === 'function') acknowledge(false);
+    });
+  });
+}
+
 io.on('connection', socket => {
   for (const [event, handle] of [['create', createRoom], ['join', joinRoom], ['resume', resumeRoom]]) {
-    socket.on(event, (data, acknowledge) => {
-      if (typeof acknowledge !== 'function') return;
-      void handle(socket, data ?? {}, acknowledge).then(result => {
-        if (result) acknowledge(result);
-      }).catch(error => reportRoomError(error, acknowledge));
-    });
+    handleGameRequest(socket, event, handle, {roomSetup: true});
   }
-  socket.on('presence', (away, acknowledge) => {
+  socket.on('presence', (data, acknowledge) => {
+    const away = typeof data === 'boolean' ? data : data?.away;
     const room = rooms.get(socket.data.code);
     if (room && currentPlayer(socket, room) >= 0 && typeof away === 'boolean' && socket.data.away !== away) {
       socket.data.away = away;
@@ -371,15 +389,8 @@ io.on('connection', socket => {
     socket.data.lastAim = now;
     (first ? recipients : recipients.volatile).emit('aim', {dx, dz});
   });
-  socket.on('shot', (data, acknowledge) => {
-    void submitShot(socket, data).then(accepted => {
-      if (typeof acknowledge === 'function') acknowledge(accepted === true);
-    }).catch(error => {
-      reportRoomError(error);
-      if (typeof acknowledge === 'function') acknowledge(false);
-    });
-  });
-  socket.on('next', () => { void nextRound(socket).catch(reportRoomError); });
+  handleGameRequest(socket, 'shot', submitShot);
+  handleGameRequest(socket, 'next', nextRound);
   socket.on('leave', () => { void depart(socket, true).catch(reportRoomError); });
   socket.on('disconnect', () => { void depart(socket, false).catch(reportRoomError); });
 });

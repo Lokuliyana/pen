@@ -5,11 +5,13 @@ import {classroomSounds} from './sounds.js';
 import {GAME_SERVER_URL, GAME_SOCKET_OPTIONS} from './deployment.js';
 import {DEFAULT_CAMERA_VIEW} from './cameras.js';
 import {createArena, createPreview, loadPens} from './stage.js';
+import {gameRequests} from './game-requests.js';
 
 const get = id => document.getElementById(id);
 const roomInput = get('room-input');
 const roomInputBoxes = [...get('room-input-boxes').children];
 const socket = io(GAME_SERVER_URL, GAME_SOCKET_OPTIONS);
+const requestGame = gameRequests(socket);
 const controls = get('instructions');
 const cameraPicker = get('camera-views');
 const cameraButtons = [...cameraPicker.querySelectorAll('[data-camera-view]')];
@@ -253,7 +255,7 @@ async function enterMatch(watch = false) {
     browserMatch.start();
     return;
   }
-  socket.timeout(7500).emit(joining ? 'join' : 'create', data, (error, response) => {
+  requestGame(joining ? 'join' : 'create', data, 7500, (error, response) => {
     if (attempt !== requestId) {
       if (!error && response?.code) socket.emit('leave');
       return;
@@ -424,7 +426,7 @@ function clearOnlineFlick() {
 function shootOnline(shot) {
   const flick = onlineFlick = {turn: state.turn};
   const player = session.player;
-  socket.timeout(2500).emit('shot', {...shot, action: state.action}, (error, accepted) => {
+  requestGame('shot', {...shot, action: state.action}, 2500, (error, accepted) => {
     if (onlineFlick !== flick || (!error && accepted) || state.phase === 'moving') return;
     clearOnlineFlick();
     arena.update(state, player);
@@ -632,7 +634,7 @@ function resumeRoom() {
   get('reconnecting').hidden = false;
   const attempt = roomResume = {};
   const credentials = watching ? {code: session.code, watch: true} : savedRoom;
-  socket.timeout(7500).emit(watching ? 'join' : 'resume', credentials, (error, response) => {
+  requestGame(watching ? 'join' : 'resume', credentials, 7500, (error, response) => {
     if (roomResume !== attempt) return;
     roomResume = undefined;
     if (error && !socket.connected) return;
@@ -659,7 +661,7 @@ function sendPresence(checkConnection = false) {
     return;
   }
   const id = socket.id;
-  socket.timeout(2500).emit('presence', false, error => {
+  requestGame('presence', {away: false}, 2500, error => {
     if (error && session?.token && socket.connected && socket.id === id && !document.hidden) {
       socket.disconnect().connect();
     }
@@ -763,7 +765,12 @@ get('next').onclick = () => {
   rematchPending = true;
   get('next').disabled = true;
   if (browserMatch) browserMatch.next();
-  else socket.emit('next');
+  else requestGame('next', {action: state.action}, 2500, (error, accepted) => {
+    if (!session || state?.phase !== 'won' || (!error && accepted)) return;
+    rematchPending = false;
+    get('next').disabled = !playersConnected();
+    if (error) notify('The server did not respond. Try the rematch again.');
+  });
 };
 function selectCamera(button) {
   arena?.setView(button.dataset.cameraView);
