@@ -30,6 +30,7 @@ const vendorFiles = [
   [three, 'build/three.core.js', 'vendor/three/three.core.js'],
   [three, 'examples/jsm/loaders/GLTFLoader.js', 'vendor/addons/loaders/GLTFLoader.js'],
   [three, 'examples/jsm/utils/BufferGeometryUtils.js', 'vendor/addons/utils/BufferGeometryUtils.js'],
+  [three, 'examples/jsm/math/ConvexHull.js', 'vendor/addons/math/ConvexHull.js'],
   [three, 'LICENSE', 'vendor/three/LICENSE'],
   [rapier, 'rapier.es.js', 'vendor/rapier/rapier.es.js'],
   [socketIO, 'client-dist/socket.io.min.js', 'socket.io/socket.io.js'],

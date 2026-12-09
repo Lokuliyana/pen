@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {profiles} from './profiles.js';
 import {createCameraRig, phonePortraitQuery} from './cameras.js';
-import {renderFrames} from './render-frames.js';
 import {normalizePen} from './pen-model.js';
 import {deskParts, nearbyDesks, playingDesk} from './classroom-desks.js';
 import {DESK_WIDTH, DESK_DEPTH, FLOOR_Y, MIN_PULL, MAX_PULL} from './arena-config.js';
@@ -56,7 +55,11 @@ function penModel(type) {
   return pens.get(type).then(model => model.clone(true));
 }
 
-function createStage(host, {alpha = false, fov = 38, shadows = false, maxHz} = {}) {
+export function loadPens() {
+  for (const type of Object.keys(profiles)) void penModel(type);
+}
+
+function createStage(host, {alpha = false, fov = 38, shadows = false} = {}) {
   const renderer = new THREE.WebGLRenderer({antialias: true, alpha});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -67,32 +70,30 @@ function createStage(host, {alpha = false, fov = 38, shadows = false, maxHz} = {
   host.append(canvas);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(fov, 1, .05, 90);
-  let paint;
 
   function resize() {
     if (!host.clientWidth || !host.clientHeight) return;
     renderer.setSize(host.clientWidth, host.clientHeight);
     camera.aspect = host.clientWidth / host.clientHeight;
     camera.updateProjectionMatrix();
-    paint();
   }
 
   function run(draw) {
-    paint = renderFrames(now => {
-      const active = draw(now);
-      renderer.render(scene, camera);
-      return active;
-    }, {maxHz, visible: () => !document.hidden && !host.closest('[hidden]')});
     const observer = new ResizeObserver(resize);
     observer.observe(host);
-    document.addEventListener('visibilitychange', paint);
     resize();
+    renderer.setAnimationLoop(now => {
+      if (host.clientWidth && host.clientHeight) {
+        draw(now);
+        renderer.render(scene, camera);
+      }
+    });
   }
-  return {scene, camera, canvas, run, paint: () => paint()};
+  return {scene, camera, canvas, run, resize};
 }
 
 export function createPreview(host) {
-  const stage = createStage(host, {alpha: true, fov: 35, maxHz: 30});
+  const stage = createStage(host, {alpha: true, fov: 35});
   const {scene, camera, canvas} = stage;
   const pivot = new THREE.Group();
   const cradle = new THREE.Group();
@@ -135,13 +136,11 @@ export function createPreview(host) {
     }
     angle += dx * .012;
     tilt = THREE.MathUtils.clamp(tilt + dy * .008, -.8, .8);
-    stage.paint();
   });
   canvas.addEventListener('lostpointercapture', event => {
     if (event.pointerId !== pointer) return;
     pointer = null;
     lastTouch = undefined;
-    stage.paint();
   });
   stage.run(now => {
     const dt = Math.min(32, now - (lastFrameTime ?? now));
@@ -151,7 +150,6 @@ export function createPreview(host) {
     const distance = 3.4 * Math.max(1, 1.27 / camera.aspect);
     camera.position.set(0, distance * (phonePortrait.matches ? .24 : .30), distance);
     camera.lookAt(0, -.13, 0);
-    return pointer === null && !reduceMotion.matches;
   });
   return {
     async select(type, color) {
@@ -164,7 +162,6 @@ export function createPreview(host) {
       cradle.add(model);
       angle = -.37;
       tilt = .05;
-      stage.paint();
     },
   };
 }
@@ -487,10 +484,9 @@ export function createArena(host, input) {
   const rotation = new THREE.Quaternion();
 
   function frame(now) {
-    const cameraMoving = cameraRig.frame(now);
+    cameraRig.frame(now);
     guide.positionReadout();
-    if (!state) return cameraMoving;
-    let pensMoving = false;
+    if (!state) return;
     pawns.forEach(({group, marker}, index) => {
       const pose = state.pens[index];
       group.visible = Boolean(pose);
@@ -506,8 +502,6 @@ export function createArena(host, input) {
       } else {
         group.position.lerp(cameraTarget, .42);
         group.quaternion.slerp(rotation, .48);
-        pensMoving ||= group.position.distanceToSquared(cameraTarget) > .0001 ||
-          1 - Math.abs(group.quaternion.dot(rotation)) > .0001;
       }
       marker.visible = state.ready && state.phase === 'aim' && !state.fallen?.[index] && group.position.y > 0;
       marker.position.x = group.position.x;
@@ -516,7 +510,6 @@ export function createArena(host, input) {
       marker.scale.setScalar(index === state.turn ? 1.12 : 1);
     });
     rerenderPositions = false;
-    return cameraMoving || pensMoving;
   }
 
   for (const [event, handler] of Object.entries(input)) canvas.addEventListener(event, handler);
@@ -527,7 +520,6 @@ export function createArena(host, input) {
       cameraRig.track(next, perspectivePlayer);
       if (!state || state.round !== next.round || state.ready !== next.ready || state.phase !== next.phase) rerenderPositions = true;
       state = next;
-      stage.paint();
       pawns.forEach((pawn, index) => {
         const type = next.types[index];
         if (!type || pawn.type === type) return;
@@ -536,7 +528,6 @@ export function createArena(host, input) {
           if (pawn.type !== type) return;
           pawn.group.clear();
           pawn.group.add(model);
-          stage.paint();
         });
       });
     },
@@ -552,25 +543,14 @@ export function createArena(host, input) {
     aim(...args) {
       cameraRig.hold(true);
       guide.update(...args);
-      stage.paint();
     },
-    rivalAim(...args) {
-      guide.update(...args);
-      stage.paint();
-    },
+    rivalAim: guide.update,
     holdAim() { cameraRig.hold(true); },
     clearAim() {
       cameraRig.hold(false);
       guide.clear();
-      stage.paint();
     },
-    setView(value) {
-      cameraRig.select(value);
-      stage.paint();
-    },
-    resetView() {
-      cameraRig.reset();
-      stage.paint();
-    },
+    setView: cameraRig.select,
+    resetView: cameraRig.reset,
   };
 }

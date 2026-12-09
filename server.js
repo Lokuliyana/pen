@@ -28,7 +28,6 @@ const CONNECTION_LEASE = 310_000;
 const REFRESH_INTERVAL = 4000;
 const MATCH_REFRESH_INTERVAL = 2000;
 let gameLoop;
-let roomMaintenance;
 
 app.use(express.static('public'));
 app.use('/vendor/three', express.static('node_modules/three/build'));
@@ -63,8 +62,8 @@ function emitState(room, recipients = io.to(room.record.code)) {
   });
 }
 
-function matchFrom(checkpoint, legacyScoring = false) {
-  const game = new Match(checkpoint.target, checkpoint.types, {scatter: true, legacyScoring});
+function matchFrom(checkpoint) {
+  const game = new Match(checkpoint.target, checkpoint.types, {scatter: true});
   game.restore(checkpoint);
   return game;
 }
@@ -83,8 +82,7 @@ function restoreRoom(record, etag, previous) {
   }
   const sameAction = previous?.record.action === record.action;
   if (previous && !sameAction) previous.game.dispose();
-  const legacyFlick = Boolean(record.flick && record.checkpoint.scoring !== 'knockoffs');
-  const game = sameAction ? previous.game : matchFrom(record.checkpoint, legacyFlick);
+  const game = sameAction ? previous.game : matchFrom(record.checkpoint);
   if (!sameAction && record.playAt) {
     if (record.flick) game.shot(record.flick.turn, record.flick);
     const age = Date.now() - record.playAt;
@@ -97,8 +95,7 @@ function restoreRoom(record, etag, previous) {
   }
   const room = {record, etag, game, nextRefresh: Date.now() + refreshInterval(record), idleSince: 0};
   rooms.set(record.code, room);
-  roomMaintenance ??= setInterval(maintainRooms, 1000);
-  if (ready(room) && ['drop', 'moving'].includes(game.phase)) gameLoop ??= setInterval(tickRooms, 1000 / 120);
+  gameLoop ??= setInterval(tickRooms, 1000 / 120);
   return room;
 }
 
@@ -292,7 +289,7 @@ async function submitShot(socket, data) {
     if (!canPlay(room) || !game.canShoot(player, data)) return false;
     const {dx, dz, offset} = data;
     const flick = {turn: player, dx, dz, offset};
-    const checkpoint = {...game.checkpoint(), scoring: 'knockoffs'};
+    const checkpoint = game.checkpoint();
     const updated = await commit(room, {checkpoint, action: record.action + 1, playAt: Date.now(), flick});
     socket.to(record.code).emit('flick', flick);
     emitState(updated);
@@ -378,10 +375,12 @@ function refreshRoom(room) {
   }).catch(reportRoomError);
 }
 
-function maintainRooms() {
+let ticks = 0;
+function tickRooms() {
+  ticks++;
   const now = Date.now();
   for (const room of rooms.values()) {
-    const {record} = room;
+    const {record, game} = room;
     if (!io.sockets.adapter.rooms.has(record.code)) {
       room.idleSince ||= now;
       if (durableRooms && now - room.idleSince > 10_000 && !roomQueues.has(record.code)) removeRoom(room);
@@ -389,30 +388,14 @@ function maintainRooms() {
     }
     room.idleSince = 0;
     if (durableRooms && now >= room.nextRefresh && needsRefresh(room) && !roomQueues.has(record.code)) refreshRoom(room);
-  }
-  if (rooms.size === 0) {
-    clearInterval(roomMaintenance);
-    roomMaintenance = undefined;
-  }
-}
-
-let ticks = 0;
-function tickRooms() {
-  ticks++;
-  const now = Date.now();
-  let active = false;
-  for (const room of rooms.values()) {
-    const {record, game} = room;
-    if (!ready(room) || !['drop', 'moving'].includes(game.phase) || !io.sockets.adapter.rooms.has(record.code)) continue;
-    active = true;
-    if (now < record.playAt) continue;
+    if (!ready(room) || now < record.playAt || !['drop', 'moving'].includes(game.phase)) continue;
     const previousPhase = game.phase;
     const sounds = game.tick();
     if (sounds?.length) io.to(record.code).emit('pen-sounds', sounds);
     if (game.phase !== previousPhase) emitState(room);
     else if (ticks % 4 === 0) emitState(room, io.to(record.code).volatile);
   }
-  if (!active) {
+  if (rooms.size === 0) {
     clearInterval(gameLoop);
     gameLoop = undefined;
   }

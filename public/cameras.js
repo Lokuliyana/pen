@@ -18,7 +18,7 @@ export function createCameraRig(camera, portraitWall) {
   let held = false;
 
   function frame(now) {
-    if (held) return false;
+    if (held) return;
     const aspect = camera.aspect;
     const phone = phonePortrait.matches;
     const narrow = phone || aspect < .92;
@@ -99,9 +99,6 @@ export function createCameraRig(camera, portraitWall) {
     camera.position.setFromSpherical(orbit).add(shownFocus);
     camera.lookAt(shownFocus);
     camera.updateMatrixWorld();
-    return Math.abs(turn * (1 - mix)) > .002 || Math.abs(goalOrbit.phi - orbit.phi) > .002 ||
-      Math.abs(goalOrbit.radius - orbit.radius) > .01 || shownFocus.distanceToSquared(focus) > .0001 ||
-      Math.abs(camera.fov - fov) > .02;
   }
 
   return {

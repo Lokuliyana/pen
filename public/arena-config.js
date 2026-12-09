@@ -4,4 +4,3 @@ export const DESK_THICKNESS = .21;
 export const FLOOR_Y = -2.97;
 export const MIN_PULL = .035;
 export const MAX_PULL = 1.5;
-export const HULL_PADDING = .012;

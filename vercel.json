@@ -7,6 +7,7 @@
   "regions": ["bom1"],
   "functions": {
     "api/game-socket.js": {
+      "includeFiles": "public/assets/*.glb",
       "maxDuration": 300
     }
   }

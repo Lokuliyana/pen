@@ -10,19 +10,19 @@
   <meta name="robots" content="index, follow, max-image-preview:large">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Pen Fight">
-  <meta property="og:title" content="Pen Fight | Free Online Desk Duel">
+  <meta property="og:title" content="Pen Fight | Last Pen on the Desk Wins">
   <meta property="og:description" content="Flick your pen and knock your rival off the desk. Play solo or challenge a friend in a free 3D browser duel.">
   <meta property="og:url" content="https://pengame.vercel.app/">
   <meta property="og:image" content="https://pengame.vercel.app/assets/pen-fight-share.jpg">
   <meta property="og:image:type" content="image/jpeg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Pen Fight. Knock rivals off the desk. Two pens lie across a notebook in a sunlit classroom.">
+  <meta property="og:image:alt" content="Pen Fight. Last pen on the desk wins. Two pens lie across a notebook in a sunlit classroom.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Pen Fight | Free Online Desk Duel">
+  <meta name="twitter:title" content="Pen Fight | Last Pen on the Desk Wins">
   <meta name="twitter:description" content="Flick your pen and knock your rival off the desk. Play solo or challenge a friend in a free 3D browser duel.">
   <meta name="twitter:image" content="https://pengame.vercel.app/assets/pen-fight-share.jpg">
-  <meta name="twitter:image:alt" content="Pen Fight. Knock rivals off the desk. Two pens lie across a notebook in a sunlit classroom.">
+  <meta name="twitter:image:alt" content="Pen Fight. Last pen on the desk wins. Two pens lie across a notebook in a sunlit classroom.">
   <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -56,7 +56,7 @@
       <div class="title-content">
         <p class="eyebrow"><span></span> SCHOOL DESK DUEL</p>
         <h1 id="title-heading">PEN <em>FIGHT</em></h1>
-        <p class="tagline">Score by knocking rival pens off the desk.</p>
+        <p class="tagline">Last pen on the desk wins.</p>
         <nav class="title-menu" aria-label="Game modes">
           <button class="action primary" data-mode="solo"><span>Play solo</span><span aria-hidden="true">↗</span></button>
           <button class="action" data-mode="local"><span>Local versus</span><span aria-hidden="true">↗</span></button>
@@ -72,17 +72,16 @@
         <h2 id="online-heading">Find a rival</h2>
         <button id="create-room" class="action primary">Create private room <span aria-hidden="true">↗</span></button>
         <form id="join-form">
-          <fieldset class="room-input-group">
-            <legend>6-digit room code</legend>
-            <div class="code-boxes" id="room-input-boxes">
-              <input aria-label="Digit 1" inputmode="numeric" autocomplete="off">
-              <input aria-label="Digit 2" inputmode="numeric" autocomplete="off">
-              <input aria-label="Digit 3" inputmode="numeric" autocomplete="off">
-              <input aria-label="Digit 4" inputmode="numeric" autocomplete="off">
-              <input aria-label="Digit 5" inputmode="numeric" autocomplete="off">
-              <input aria-label="Digit 6" inputmode="numeric" autocomplete="off">
+          <label for="room-input">6-digit room code</label>
+          <div class="join-fields">
+            <div class="code-entry">
+              <input id="room-input" maxlength="6" pattern="[0-9]{6}" inputmode="numeric" autocomplete="off" required>
+              <div class="code-boxes" id="room-input-boxes" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span><span></span>
+              </div>
             </div>
-          </fieldset>
+            <button class="action" type="submit">Join room <span aria-hidden="true">↗</span></button>
+          </div>
         </form>
       </div>
     </section>
@@ -195,7 +194,7 @@
         <dl>
           <div><dt>01 / Aim</dt><dd>Grab your highlighted pen. Drag opposite the direction you want it to travel.</dd></div>
           <div><dt>02 / Shoot</dt><dd>Release to flick. Pull farther for power or grab near either end to add spin.</dd></div>
-          <div><dt>03 / Score</dt><dd>Earn a point for each rival pen you knock off. All pens return for the next round.</dd></div>
+          <div><dt>03 / Score</dt><dd>Knock the other pens off the desk. The last pen left scores. If all pens fall, the round is a draw.</dd></div>
         </dl>
         <p class="key-hint"><kbd>←</kbd> <kbd>→</kbd> Aim <kbd>↑</kbd> <kbd>↓</kbd> Power <kbd>Space</kbd> Flick</p>
         <button class="action primary" id="got-it">Got it <span aria-hidden="true">↗</span></button>
