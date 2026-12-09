@@ -100,7 +100,7 @@
         </div>
         <div class="power"><label for="power">Flick power <output id="power-text">0%</output></label><progress id="power" max="1" value="0"></progress></div>
         <div class="match-actions">
-          <button class="utility" id="camera" aria-pressed="false">Top view</button>
+          <button class="utility" id="camera" aria-haspopup="dialog" aria-controls="camera-views" aria-expanded="false"><span id="camera-label">Player POV</span> <span aria-hidden="true">▾</span></button>
           <button class="utility" id="exit">Leave</button>
         </div>
       </div>
@@ -128,6 +128,21 @@
     </section>
 
     <p id="notification" class="notification" role="status" hidden></p>
+    <dialog id="camera-views" aria-labelledby="camera-heading">
+      <div class="dialog-content">
+        <form method="dialog"><button class="utility close" aria-label="Close camera views">×</button></form>
+        <h2 id="camera-heading">Camera</h2>
+        <div class="camera-choices" role="group" aria-label="Camera angles">
+          <button class="camera-choice" type="button" data-camera-view="pov" aria-pressed="true">Player POV</button>
+          <button class="camera-choice" type="button" data-camera-view="table" aria-pressed="false">Table view</button>
+          <button class="camera-choice" type="button" data-camera-view="top" aria-pressed="false">Top view</button>
+          <button class="camera-choice" type="button" data-camera-view="close" aria-pressed="false">Close view</button>
+          <button class="camera-choice" type="button" data-camera-view="wide" aria-pressed="false">Wide view</button>
+        </div>
+        <p id="camera-hint" class="camera-hint" hidden>Player POV switches sides after each turn.</p>
+        <button class="utility camera-fullscreen" id="fullscreen" hidden>Full screen</button>
+      </div>
+    </dialog>
     <dialog id="instructions">
       <div class="dialog-content">
         <button class="utility close" id="close-help" aria-label="Close controls">×</button>

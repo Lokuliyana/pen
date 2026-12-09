@@ -227,4 +227,20 @@ dialog::backdrop { background: #3a34278a; backdrop-filter: blur(6px); }
 .key-hint { color: var(--muted); font-size: .74rem; margin-bottom: 18px; }
 kbd { background: #d8dcde; padding: 2px 4px; border: 1px solid var(--line); color: var(--ink); }
 .dialog-content .action { width: 100%; }
+#camera-label { color: inherit; }
+.camera-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 18px; }
+.camera-choice {
+  background: #fffaf0;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  min-height: 46px;
+  padding: 7px 12px;
+  text-align: left;
+  font-weight: 700;
+}
+.camera-choice:hover, .camera-choice[aria-pressed=true] { border-color: var(--blue); background: #e3eaf3; }
+.camera-choice[aria-pressed=true] { box-shadow: inset 3px 0 var(--blue); color: var(--blue); }
+.camera-hint { margin-top: 13px; font-size: .81rem; color: var(--muted); }
+.camera-fullscreen { margin-top: 10px; padding-inline: 0 10px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }

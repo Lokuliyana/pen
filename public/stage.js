@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {profiles} from './profiles.js';
+import {createCameraRig, phonePortraitQuery} from './cameras.js';
 import {normalizePen} from './pen-model.js';
 import {deskParts, nearbyDesks, playingDesk} from './classroom-desks.js';
 import {DESK_WIDTH, DESK_DEPTH, FLOOR_Y, MIN_PULL, MAX_PULL} from './arena-config.js';
@@ -119,6 +120,7 @@ export function createPreview(host) {
   let current = '';
   let lastFrameTime;
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const phonePortrait = matchMedia(phonePortraitQuery);
   canvas.addEventListener('pointerdown', event => {
     pointer = event.pointerId;
     if (event.pointerType === 'touch') lastTouch = {x: event.clientX, y: event.clientY};
@@ -146,7 +148,7 @@ export function createPreview(host) {
     if (pointer === null && !reduceMotion.matches) angle += dt * .00037;
     pivot.rotation.set(tilt, angle, 0);
     const distance = 3.4 * Math.max(1, 1.27 / camera.aspect);
-    camera.position.set(0, distance * .30, distance);
+    camera.position.set(0, distance * (phonePortrait.matches ? .24 : .30), distance);
     camera.lookAt(0, -.13, 0);
   });
   return {
@@ -286,11 +288,13 @@ function classroom(scene) {
     }
   }), roughness: .91});
   box(scene, [26, .1, 25], [0, FLOOR_Y - .05, -1], floor);
-  box(scene, [24, 8, .22], [0, FLOOR_Y + 4, wallZ], plaster);
   box(scene, [.22, 8, 24], [-11.8, FLOOR_Y + 4, 1], plaster);
   box(scene, [.22, 8, 24], [11.8, FLOOR_Y + 4, 1], plaster);
-  box(scene, [23.8, 1.65, .09], [0, FLOOR_Y + .825, wallZ + .14], wainscot);
-  box(scene, [23.8, .08, .17], [0, FLOOR_Y + 1.65, wallZ + .18], trim);
+  const front = new THREE.Group();
+  box(front, [24, 8, .22], [0, FLOOR_Y + 4, wallZ], plaster);
+  scene.add(front);
+  box(front, [23.8, 1.65, .09], [0, FLOOR_Y + .825, wallZ + .14], wainscot);
+  box(front, [23.8, .08, .17], [0, FLOOR_Y + 1.65, wallZ + .18], trim);
 
   const slate = material(0xffffff, {map: paintedTexture(640, 256, (ctx, w, h) => {
     ctx.fillStyle = '#4d5b53';
@@ -314,20 +318,20 @@ function classroom(scene) {
     ctx.lineTo(387, 186);
     ctx.stroke();
   })});
-  box(scene, [6.55, 2.55, .13], [0, .35, wallZ + .16], trim);
-  box(scene, [6.28, 2.30, .07], [0, .35, wallZ + .25], slate);
-  box(scene, [6.46, .12, .25], [0, -.90, wallZ + .30], trim);
-  box(scene, [.40, .095, .14], [2.45, -.80, wallZ + .37], material(0xa77b51));
-  box(scene, [.17, .04, .05], [2.08, -.815, wallZ + .36], material(0xf7eddb));
+  box(front, [6.55, 2.55, .13], [0, .35, wallZ + .16], trim);
+  box(front, [6.28, 2.30, .07], [0, .35, wallZ + .25], slate);
+  box(front, [6.46, .12, .25], [0, -.90, wallZ + .30], trim);
+  box(front, [.40, .095, .14], [2.45, -.80, wallZ + .37], material(0xa77b51));
+  box(front, [.17, .04, .05], [2.08, -.815, wallZ + .36], material(0xf7eddb));
 
   const windowFrame = material(0xf4dfbc);
   const panes = material(0xc5dddf, {emissive: 0xffdd9c, emissiveIntensity: .2});
   for (const x of [-5.63, 5.63, 9.14]) {
-    box(scene, [2.94, 3.07, .13], [x, .72, wallZ + .15], trim);
-    box(scene, [2.74, 2.87, .06], [x, .72, wallZ + .24], panes);
-    box(scene, [.08, 2.92, .10], [x, .72, wallZ + .30], windowFrame);
-    box(scene, [2.76, .10, .10], [x, .78, wallZ + .30], windowFrame);
-    box(scene, [3.1, .13, .31], [x, -.86, wallZ + .32], windowFrame);
+    box(front, [2.94, 3.07, .13], [x, .72, wallZ + .15], trim);
+    box(front, [2.74, 2.87, .06], [x, .72, wallZ + .24], panes);
+    box(front, [.08, 2.92, .10], [x, .72, wallZ + .30], windowFrame);
+    box(front, [2.76, .10, .10], [x, .78, wallZ + .30], windowFrame);
+    box(front, [3.1, .13, .31], [x, -.86, wallZ + .32], windowFrame);
   }
 
   schoolDesk(playingDesk);
@@ -340,6 +344,14 @@ function classroom(scene) {
     book.rotation.y = index % 2 ? .27 : -.14;
     scene.add(book);
   }
+
+  // The portrait camera looks diagonally across the other side of the room.
+  const portraitWall = front.clone();
+  portraitWall.rotation.y = Math.PI / 2;
+  portraitWall.position.x = -1.55;
+  portraitWall.visible = false;
+  scene.add(portraitWall);
+  return portraitWall;
 }
 
 function createAimGuide(scene, host, camera) {
@@ -448,7 +460,7 @@ export function createArena(host, input) {
   light.shadow.normalBias = .018;
   Object.assign(light.shadow.camera, {left: -9.5, right: 9.5, top: 8, bottom: -8});
   scene.add(light);
-  classroom(scene);
+  const portraitWall = classroom(scene);
 
   const pawns = teams.map(color => {
     const group = new THREE.Group();
@@ -465,22 +477,14 @@ export function createArena(host, input) {
   const ray = new THREE.Raycaster();
   const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -.075);
   const guide = createAimGuide(scene, host, camera);
+  const cameraRig = createCameraRig(camera, portraitWall);
   let state;
-  let overhead = false;
   let rerenderPositions = true;
-  const phonePortrait = matchMedia('(max-width: 700px) and (orientation: portrait)');
   const cameraTarget = new THREE.Vector3();
   const rotation = new THREE.Quaternion();
 
-  function frame() {
-    const aspect = camera.aspect;
-    const portrait = phonePortrait.matches || aspect < .92;
-    const scale = portrait ? Math.max(1, .72 / aspect) : Math.max(1, 1.15 / aspect);
-    camera.up.set(0, 1, 0);
-    if (portrait) camera.position.set((overhead ? .02 : 4.5) * scale, (overhead ? 12.7 : 10.3) * scale, 0);
-    else camera.position.set(0, (overhead ? 11.9 : 6.9) * scale, (overhead ? .02 : 7.4) * scale);
-    camera.lookAt(0, portrait || overhead ? -.08 : .50, 0);
-    camera.updateMatrixWorld();
+  function frame(now) {
+    cameraRig.frame(now);
     guide.positionReadout();
     if (!state) return;
     pawns.forEach(({group, marker}, index) => {
@@ -507,7 +511,8 @@ export function createArena(host, input) {
   stage.run(frame);
   return {
     canvas,
-    update(next) {
+    update(next, perspectivePlayer) {
+      cameraRig.track(next, perspectivePlayer);
       if (!state || state.round !== next.round || state.ready !== next.ready || state.phase !== next.phase) rerenderPositions = true;
       state = next;
       pawns.forEach((pawn, index) => {
@@ -530,8 +535,16 @@ export function createArena(host, input) {
       ray.setFromCamera(coords, camera);
       return ray.ray.intersectPlane(plane, new THREE.Vector3());
     },
-    aim: guide.update,
-    clearAim: guide.clear,
-    setOverhead(value) { overhead = value; },
+    aim(...args) {
+      cameraRig.hold(true);
+      guide.update(...args);
+    },
+    holdAim() { cameraRig.hold(true); },
+    clearAim() {
+      cameraRig.hold(false);
+      guide.clear();
+    },
+    setView: cameraRig.select,
+    resetView: cameraRig.reset,
   };
 }

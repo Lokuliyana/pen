@@ -3,11 +3,15 @@ import {profiles} from './profiles.js';
 import {DESK_WIDTH, MIN_PULL, MAX_PULL} from './arena-config.js';
 import {classroomSounds} from './sounds.js';
 import {GAME_SERVER_URL} from './deployment.js';
+import {DEFAULT_CAMERA_VIEW} from './cameras.js';
 import {createArena, createPreview, loadPens} from './stage.js';
 
 const get = id => document.getElementById(id);
 const socket = io(GAME_SERVER_URL);
 const controls = get('instructions');
+const cameraPicker = get('camera-views');
+const cameraButtons = [...cameraPicker.querySelectorAll('[data-camera-view]')];
+const defaultCameraButton = cameraButtons.find(button => button.dataset.cameraView === DEFAULT_CAMERA_VIEW);
 const screens = ['title', 'online', 'garage', 'game'];
 const roster = {
   classic: {name: 'Classic', style: 'All-rounder', color: '#254f97', description: 'A balanced flick with predictable movement.'},
@@ -29,7 +33,6 @@ let session;
 let state;
 let drag;
 let keyboardAim;
-let overhead = false;
 let pending = false;
 let requestId = 0;
 let readyMarkup = '';
@@ -234,10 +237,10 @@ function leaveMatch(destination = 'title', message) {
   state = undefined;
   readyMarkup = '';
   rematchPending = false;
-  arena?.setOverhead(false);
-  overhead = false;
-  get('camera').setAttribute('aria-pressed', 'false');
-  get('camera').textContent = 'Top view';
+  if (cameraPicker.open) cameraPicker.close();
+  arena?.resetView();
+  selectCamera(defaultCameraButton);
+  if (document.fullscreenElement === get('app')) void document.exitFullscreen().catch(() => {});
   for (const id of ['lobby', 'versus', 'result']) get(id).hidden = true;
   clearAim();
   show(destination);
@@ -263,7 +266,7 @@ function clearAim() {
 
 function canAim() {
   return session && state?.ready && state.phase === 'aim' && get('versus').hidden &&
-    !controls.open && (session.local || state.turn === session.player);
+    !controls.open && !cameraPicker.open && (session.local || state.turn === session.player);
 }
 
 function startDrag(event) {
@@ -279,6 +282,7 @@ function startDrag(event) {
   if (delta.sub(axis.multiplyScalar(offset)).length() > grabRadius) return;
   clearAim();
   drag = {point, offset, pointer: event.pointerId};
+  arena.holdAim();
   arena.canvas.setPointerCapture(event.pointerId);
 }
 
@@ -371,7 +375,7 @@ socket.on('state', next => {
   if (!session || !arena) return;
   const previous = state;
   state = next;
-  arena.update(next);
+  arena.update(next, session.local ? next.turn : session.player);
   refreshHud(next);
   get('lobby').hidden = next.ready;
   if (!next.ready) get('lobby-code').textContent = session.code;
@@ -444,13 +448,41 @@ get('next').onclick = () => {
   get('next').disabled = true;
   socket.emit('next');
 };
+function selectCamera(button) {
+  arena?.setView(button.dataset.cameraView);
+  get('camera-label').textContent = button.textContent;
+  for (const choice of cameraButtons) choice.setAttribute('aria-pressed', String(choice === button));
+}
+
 get('camera').onclick = () => {
   clearAim();
-  overhead = !overhead;
-  arena.setOverhead(overhead);
-  get('camera').setAttribute('aria-pressed', String(overhead));
-  get('camera').textContent = overhead ? 'Desk view' : 'Top view';
+  get('camera-hint').hidden = !session?.local;
+  get('camera').setAttribute('aria-expanded', 'true');
+  cameraPicker.showModal();
+  cameraButtons.find(button => button.getAttribute('aria-pressed') === 'true').focus();
 };
+cameraPicker.addEventListener('close', () => get('camera').setAttribute('aria-expanded', 'false'));
+for (const button of cameraButtons) {
+  button.onclick = () => {
+    selectCamera(button);
+    cameraPicker.close();
+  };
+}
+const fullscreen = get('fullscreen');
+fullscreen.hidden = !document.fullscreenEnabled;
+fullscreen.onclick = async () => {
+  try {
+    if (document.fullscreenElement === get('app')) await document.exitFullscreen();
+    else await get('app').requestFullscreen();
+    cameraPicker.close();
+  } catch {
+    cameraPicker.close();
+    notify('Full screen is unavailable in this browser.');
+  }
+};
+document.addEventListener('fullscreenchange', () => {
+  fullscreen.textContent = document.fullscreenElement === get('app') ? 'Exit full screen' : 'Full screen';
+});
 get('copy').onclick = async () => {
   const url = new URL(location.href);
   url.searchParams.set('room', session.code);
@@ -463,7 +495,7 @@ get('copy').onclick = async () => {
 };
 
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !controls.open && currentScreen === 'game') {
+  if (event.key === 'Escape' && !controls.open && !cameraPicker.open && !document.fullscreenElement && currentScreen === 'game') {
     leaveMatch();
     return;
   }
