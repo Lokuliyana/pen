@@ -1,0 +1,497 @@
+import * as THREE from 'three';
+import {profiles} from './profiles.js';
+import {DESK_WIDTH, MIN_PULL, MAX_PULL} from './arena-config.js';
+import {classroomSounds} from './sounds.js';
+import {GAME_SERVER_URL} from './deployment.js';
+import {createArena, createPreview, loadPens} from './stage.js';
+
+const get = id => document.getElementById(id);
+const socket = io(GAME_SERVER_URL);
+const controls = get('instructions');
+const screens = ['title', 'online', 'garage', 'game'];
+const roster = {
+  classic: {name: 'Classic', style: 'All-rounder', color: '#254f97', description: 'A balanced flick with predictable movement.'},
+  heavy: {name: 'Heavy', style: 'Power class', color: '#a43731', description: 'Slower to launch and harder for rivals to knock away.'},
+  grip: {name: 'Grip', style: 'Control class', color: '#366b5b', description: 'Stops quickly for short, deliberate flicks.'},
+  slim: {name: 'Slim', style: 'Speed class', color: '#674a86', description: 'Flicks fast and slides far, but is easier to knock off.'},
+};
+const types = Object.keys(roster);
+const names = ['', ''];
+const chosen = ['classic', 'slim'];
+const gameModes = {solo: 'Solo versus CPU', local: 'Local versus', create: 'Host private room', join: 'Join private room'};
+let currentScreen = 'title';
+let mode = 'solo';
+let seat = 0;
+let preview;
+let previewUnavailable = false;
+let arena;
+let session;
+let state;
+let drag;
+let keyboardAim;
+let overhead = false;
+let pending = false;
+let requestId = 0;
+let readyMarkup = '';
+let versusTimer;
+let notificationTimer;
+let rematchPending = false;
+const sound = classroomSounds();
+
+function updateSoundButton() {
+  get('sound').textContent = sound.enabled ? 'Sound on' : 'Sound off';
+  get('sound').setAttribute('aria-pressed', String(sound.enabled));
+}
+
+function unlockSound() {
+  return sound.unlock().catch(() => {
+    sound.setEnabled(false);
+    updateSoundButton();
+    notify('Audio is unavailable in this browser.');
+  });
+}
+
+function show(screen, focus = true) {
+  currentScreen = screen;
+  get('app').dataset.screen = screen;
+  for (const id of screens) get(id).hidden = id !== screen;
+  window.scrollTo(0, 0);
+  if (focus && screen === 'title') get('title').querySelector('button').focus({preventScroll: true});
+}
+
+function notify(message) {
+  clearTimeout(notificationTimer);
+  const notice = get('notification');
+  notice.textContent = message;
+  notice.hidden = false;
+  notificationTimer = setTimeout(() => { notice.hidden = true; }, 5000);
+}
+
+function setupError(message = '') {
+  get('setup-error').textContent = message;
+  get('setup-error').hidden = !message;
+}
+
+function setReadyLabel(label) {
+  const arrow = get('ready').querySelector('span');
+  get('ready').replaceChildren(document.createTextNode(label + ' '), arrow);
+}
+
+function stat(label, score) {
+  const item = document.createElement('div');
+  item.className = 'stat';
+  const meter = document.createElement('span');
+  meter.className = 'stat-track';
+  const fill = document.createElement('span');
+  fill.style.width = score * 10 + '%';
+  fill.style.setProperty('--segment', 100 / score + '%');
+  meter.append(fill);
+  item.append(label, meter, String(score).padStart(2, '0'));
+  return item;
+}
+
+function select(type, feedback = true) {
+  const pen = roster[type];
+  const spec = profiles[type];
+  chosen[seat] = type;
+  get('garage').style.setProperty('--pen-color', pen.color);
+  get('pen-class').textContent = pen.style;
+  get('pen-title').textContent = pen.name;
+  get('pen-description').textContent = pen.description;
+  get('model-index').textContent = String(types.indexOf(type) + 1).padStart(2, '0') + ' / 04';
+  get('pen-stats').replaceChildren(
+    stat('Mass', Math.round(spec.mass / .021)),
+    stat('Grip', Math.round(spec.friction / .078)),
+    stat('Rebound', Math.round(spec.bounce / .032))
+  );
+  for (const button of get('pen-roster').children) button.setAttribute('aria-pressed', String(button.dataset.pen === type));
+  const previewHost = get('preview');
+  previewHost.setAttribute('aria-label', pen.name + ' pen 3D preview');
+  if (!preview && !previewUnavailable) {
+    try {
+      preview = createPreview(previewHost);
+    } catch {
+      previewUnavailable = true;
+      get('preview-hint').textContent = '3D preview unavailable';
+    }
+  }
+  if (preview) void preview.select(type, pen.color);
+  if (feedback) void sound.play('tap');
+}
+
+function openGarage(nextMode, nextSeat = 0) {
+  mode = nextMode;
+  seat = nextSeat;
+  show('garage');
+  get('mode-label').textContent = gameModes[mode] + (mode === 'local' ? ' / Player ' + (seat + 1) : '');
+  get('garage-back').textContent = seat ? '← Player 1' : mode === 'create' || mode === 'join' ? '← Online room' : '← Main menu';
+  get('player-name').value = names[seat];
+  get('player-name').placeholder = 'Player ' + (mode === 'join' ? 2 : seat + 1);
+  get('name-label').textContent = mode === 'local' ? 'Player ' + (seat + 1) + ' name' : 'Player name';
+  get('match-length').hidden = mode === 'join';
+  setReadyLabel(mode === 'local' && seat === 0 ? 'Lock in / Player 2' : mode === 'join' ? 'Join match' : mode === 'create' ? 'Open room' : 'Enter arena');
+  setupError();
+  select(chosen[seat], false);
+  get('pen-roster').querySelector('[aria-pressed=true]').focus({preventScroll: true});
+}
+
+for (const [type, pen] of Object.entries(roster)) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.dataset.pen = type;
+  button.style.setProperty('--choice', pen.color);
+  const silhouette = document.createElement('span');
+  silhouette.className = 'pen-icon';
+  silhouette.setAttribute('aria-hidden', 'true');
+  const content = document.createElement('span');
+  const name = document.createElement('strong');
+  name.textContent = pen.name;
+  const style = document.createElement('small');
+  style.textContent = pen.style;
+  content.append(name, style);
+  button.append(silhouette, content);
+  button.onclick = () => select(type);
+  get('pen-roster').append(button);
+}
+get('pen-roster').addEventListener('keydown', event => {
+  if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+  event.preventDefault();
+  const next = (types.indexOf(chosen[seat]) + (event.key === 'ArrowRight' ? 1 : -1) + types.length) % types.length;
+  select(types[next]);
+  get('pen-roster').children[next].focus();
+});
+
+function cancelSetup() {
+  if (!pending) return;
+  requestId++;
+  pending = false;
+  get('ready').disabled = false;
+}
+
+function enterMatch() {
+  if (pending) return;
+  void unlockSound();
+  names[seat] = get('player-name').value.trim();
+  if (mode === 'local' && seat === 0) {
+    openGarage('local', 1);
+    return;
+  }
+  if (!socket.connected) {
+    setupError('Connecting to the game server. Try again in a moment.');
+    return;
+  }
+
+  const joining = mode === 'join';
+  const opponent = mode === 'solo' ? types[(types.indexOf(chosen[0]) + 1) % types.length] : chosen[1];
+  const data = {
+    name: names[0],
+    pen: chosen[0],
+    other: names[1],
+    otherPen: opponent,
+    target: Number(document.querySelector('[name=target]:checked').value),
+    local: mode === 'local',
+    solo: mode === 'solo',
+    code: get('room-input').value.trim(),
+  };
+  setupError();
+  pending = true;
+  get('ready').disabled = true;
+  const attempt = ++requestId;
+  socket.timeout(5000).emit(joining ? 'join' : 'create', data, (error, response) => {
+    if (attempt !== requestId) {
+      if (!error && response?.code) socket.emit('leave');
+      return;
+    }
+    pending = false;
+    get('ready').disabled = false;
+    if (error || response?.error) {
+      setupError(error ? 'The server took too long to respond. Try again.' : response.error);
+      return;
+    }
+    session = response;
+    show('game', false);
+    try {
+      arena ??= createArena(get('arena'), {
+        pointerdown: startDrag,
+        pointermove: moveDrag,
+        pointerup: finishDrag,
+        pointercancel: clearAim,
+        lostpointercapture: clearAim,
+      });
+    } catch {
+      leaveMatch();
+      notify('The arena needs WebGL 2. Enable graphics acceleration to play.');
+    }
+  });
+}
+
+function leaveMatch(destination = 'title', message) {
+  clearTimeout(versusTimer);
+  sound.clear();
+  if (session && socket.connected) socket.emit('leave');
+  cancelSetup();
+  session = undefined;
+  state = undefined;
+  readyMarkup = '';
+  rematchPending = false;
+  arena?.setOverhead(false);
+  overhead = false;
+  get('camera').setAttribute('aria-pressed', 'false');
+  get('camera').textContent = 'Top view';
+  for (const id of ['lobby', 'versus', 'result']) get(id).hidden = true;
+  clearAim();
+  show(destination);
+  if (message) notify(message);
+}
+
+function setPower(value) {
+  const power = Math.min(1, value);
+  const meter = get('power');
+  meter.value = power;
+  get('power-text').value = Math.round(power * 100) + '%';
+  const panel = meter.closest('.power');
+  panel.style.setProperty('--player-ink', state?.turn === 1 ? 'var(--red)' : 'var(--blue)');
+  panel.dataset.maxed = String(power === 1);
+}
+
+function clearAim() {
+  drag = undefined;
+  keyboardAim = undefined;
+  arena?.clearAim();
+  setPower(0);
+}
+
+function canAim() {
+  return session && state?.ready && state.phase === 'aim' && get('versus').hidden &&
+    !controls.open && (session.local || state.turn === session.player);
+}
+
+function startDrag(event) {
+  if (event.button !== 0 || drag || !canAim()) return;
+  const point = arena.point(event);
+  if (!point) return;
+  const pose = state.pens[state.turn];
+  const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(pose.q);
+  const delta = point.clone().sub(pose.p);
+  const half = profiles[state.types[state.turn]].length / 2;
+  const offset = THREE.MathUtils.clamp(delta.dot(axis), -half, half);
+  const grabRadius = event.pointerType === 'touch' ? .46 : .34;
+  if (delta.sub(axis.multiplyScalar(offset)).length() > grabRadius) return;
+  clearAim();
+  drag = {point, offset, pointer: event.pointerId};
+  arena.canvas.setPointerCapture(event.pointerId);
+}
+
+function moveDrag(event) {
+  if (drag?.pointer !== event.pointerId) return;
+  const point = arena.point(event);
+  if (!point) return;
+  const dx = drag.point.x - point.x;
+  const dz = drag.point.z - point.z;
+  setPower(Math.hypot(dx, dz) / MAX_PULL);
+  arena.aim(drag.point, dx, dz, state.turn);
+}
+
+function shoot(dx, dz, offset) {
+  if (canAim() && Math.hypot(dx, dz) >= MIN_PULL) socket.emit('shot', {dx, dz, offset});
+  clearAim();
+}
+
+function finishDrag(event) {
+  if (drag?.pointer !== event.pointerId) return;
+  const point = arena.point(event);
+  if (point) shoot(drag.point.x - point.x, drag.point.z - point.z, drag.offset);
+  else clearAim();
+}
+
+function showVersus(next) {
+  get('versus-left').textContent = next.names[0];
+  get('versus-right').textContent = next.names[1];
+  get('versus').hidden = false;
+  clearTimeout(versusTimer);
+  versusTimer = setTimeout(() => { get('versus').hidden = true; }, 1450);
+  void sound.play('bell');
+}
+
+function showResult(next, previous) {
+  const done = next.phase === 'won';
+  let winner = next.score.findIndex((score, index) => score > previous.score[index]);
+  if (winner < 0 && next.result?.endsWith('scores')) winner = Number(next.result[7]) - 1;
+  if (done) winner = next.score.findIndex(score => score >= next.target);
+  const winnerName = next.names[winner];
+  const wonHere = session.local || session.player === winner;
+  get('result-label').textContent = done ? 'Match complete' : 'Round ' + next.round + ' complete';
+  get('result-title').textContent = done ?
+    (session.local ? winnerName + ' wins' : wonHere ? 'Victory' : 'Defeat') :
+    (winnerName ? winnerName + ' scores' : 'Double fall');
+  get('result-description').textContent = done ? winnerName + ' takes the duel.' :
+    winnerName ? 'First to ' + next.target + ' wins.' : 'Both pens fell. No point awarded.';
+  get('result-score').textContent = next.score.join('  /  ');
+  get('result').style.setProperty('--winner', winner === 1 ? 'var(--red)' : 'var(--blue)');
+  get('next').firstChild.textContent = done ? 'Rematch ' : 'Next round ';
+  get('next').disabled = false;
+  rematchPending = false;
+  get('result').hidden = false;
+  get('next').focus({preventScroll: true});
+}
+
+function refreshHud(next) {
+  const markup = JSON.stringify([next.phase, next.turn, next.round, next.score, next.target, next.names, next.types, next.ready]);
+  if (markup === readyMarkup) return;
+  readyMarkup = markup;
+  for (const [index, id] of ['left', 'right'].entries()) {
+    const tile = get(id);
+    tile.dataset.active = String(next.phase === 'aim' && next.ready && next.turn === index);
+    tile.querySelector('strong').textContent = next.names[index];
+    tile.querySelector('.loadout').textContent = next.solo && index === 1 ? roster[next.types[index]].name + ' / CPU' : roster[next.types[index]].name;
+    tile.querySelector('b').textContent = next.score[index];
+  }
+  get('round').textContent = 'ROUND ' + String(next.round).padStart(2, '0');
+  get('goal').textContent = 'FIRST TO ' + next.target;
+  const status = get('status');
+  status.style.setProperty('--turn-color', next.turn ? 'var(--red)' : 'var(--blue)');
+  let label = 'Pens in motion';
+  let hint = 'Watch the desk edge.';
+  if (!next.ready) {
+    label = 'Waiting for rival';
+    hint = 'Share your private room to start.';
+  } else if (next.phase === 'aim') {
+    const yourTurn = session.local || session.player === next.turn;
+    label = session.local ? next.names[next.turn] + ' to flick' : yourTurn ? 'Your turn' : next.names[next.turn] + ' is aiming';
+    hint = yourTurn ? 'Drag back and release. Use the ends for spin.' : 'Wait for your rival to flick.';
+  } else if (next.phase === 'round' || next.phase === 'won') {
+    label = next.phase === 'won' ? 'Match complete' : 'Round complete';
+    hint = 'Check the result to continue.';
+  }
+  status.textContent = label;
+  get('shot-hint').textContent = hint;
+}
+
+socket.on('state', next => {
+  if (!session || !arena) return;
+  const previous = state;
+  state = next;
+  arena.update(next);
+  refreshHud(next);
+  get('lobby').hidden = next.ready;
+  if (!next.ready) get('lobby-code').textContent = session.code;
+  if (next.ready && (!previous?.ready || (previous.phase === 'won' && next.phase === 'aim'))) showVersus(next);
+  if (previous?.phase !== next.phase || previous.turn !== next.turn) {
+    clearAim();
+  }
+  if (['round', 'won'].includes(next.phase)) {
+    if (previous?.phase !== next.phase) showResult(next, previous ?? next);
+  } else {
+    get('result').hidden = true;
+    rematchPending = false;
+  }
+});
+socket.on('pen-sounds', cues => {
+  if (!session) return;
+  for (const {kind, x, strength} of cues) {
+    const pan = THREE.MathUtils.clamp(x / DESK_WIDTH, -.45, .45);
+    void sound.play(kind, {strength, pan});
+  }
+});
+socket.on('ended', message => leaveMatch('online', message));
+socket.on('disconnect', () => {
+  if (session) leaveMatch('title', 'Connection lost. Start a new match once you reconnect.');
+});
+
+for (const button of document.querySelectorAll('[data-mode]')) {
+  button.onclick = () => {
+    const target = button.dataset.mode;
+    void unlockSound().then(() => sound.play('tap'));
+    if (target === 'online') show('online');
+    else openGarage(target);
+  };
+}
+for (const button of document.querySelectorAll('[data-back]')) button.onclick = () => show(button.dataset.back);
+get('home').onclick = () => leaveMatch();
+get('create-room').onclick = () => openGarage('create');
+get('join-form').onsubmit = event => {
+  event.preventDefault();
+  openGarage('join');
+};
+get('garage-back').onclick = () => {
+  if (pending) return;
+  names[seat] = get('player-name').value.trim();
+  if (seat) openGarage('local');
+  else show(mode === 'join' || mode === 'create' ? 'online' : 'title');
+};
+get('ready').onclick = enterMatch;
+get('player-name').addEventListener('keydown', event => {
+  if (event.key === 'Enter') enterMatch();
+});
+get('help').onclick = () => {
+  clearAim();
+  controls.showModal();
+};
+get('close-help').onclick = get('got-it').onclick = () => controls.close();
+updateSoundButton();
+get('sound').onclick = async () => {
+  sound.setEnabled(!sound.enabled);
+  updateSoundButton();
+  if (sound.enabled) {
+    await unlockSound();
+    void sound.play('tap');
+  }
+};
+get('exit').onclick = get('result-exit').onclick = () => leaveMatch();
+get('next').onclick = () => {
+  if (!session || rematchPending) return;
+  rematchPending = true;
+  get('next').disabled = true;
+  socket.emit('next');
+};
+get('camera').onclick = () => {
+  clearAim();
+  overhead = !overhead;
+  arena.setOverhead(overhead);
+  get('camera').setAttribute('aria-pressed', String(overhead));
+  get('camera').textContent = overhead ? 'Desk view' : 'Top view';
+};
+get('copy').onclick = async () => {
+  const url = new URL(location.href);
+  url.searchParams.set('room', session.code);
+  try {
+    await navigator.clipboard.writeText(url.href);
+    notify('Invite link copied.');
+  } catch {
+    prompt('Copy this invite link', url.href);
+  }
+};
+
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !controls.open && currentScreen === 'game') {
+    leaveMatch();
+    return;
+  }
+  if (!canAim() || drag || event.target.closest('input, dialog') ||
+      (event.target.closest('button') && event.code === 'Space') ||
+      !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(event.code)) return;
+
+  event.preventDefault();
+  const pen = state.pens[state.turn].p;
+  const rival = state.pens[1 - state.turn].p;
+  keyboardAim ??= {angle: Math.atan2(rival.z - pen.z, rival.x - pen.x), power: .5};
+  if (event.code === 'ArrowLeft') keyboardAim.angle -= .085;
+  if (event.code === 'ArrowRight') keyboardAim.angle += .085;
+  if (event.code === 'ArrowUp') keyboardAim.power = Math.min(1, keyboardAim.power + .07);
+  if (event.code === 'ArrowDown') keyboardAim.power = Math.max(.07, keyboardAim.power - .07);
+  const dx = Math.cos(keyboardAim.angle) * keyboardAim.power * MAX_PULL;
+  const dz = Math.sin(keyboardAim.angle) * keyboardAim.power * MAX_PULL;
+  if (event.code === 'Space') {
+    if (!event.repeat) shoot(dx, dz, 0);
+    return;
+  }
+  setPower(keyboardAim.power);
+  arena.aim(pen, dx, dz, state.turn);
+});
+
+const inviteCode = new URLSearchParams(location.search).get('room');
+if (inviteCode && /^[a-f0-9]{6}$/i.test(inviteCode)) {
+  get('room-input').value = inviteCode;
+  openGarage('join');
+}
+loadPens();

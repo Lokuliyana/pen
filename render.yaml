@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: pen-fight
+    runtime: node
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: PEN_ALLOWED_ORIGINS
+        sync: false
