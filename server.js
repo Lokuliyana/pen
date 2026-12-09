@@ -75,7 +75,7 @@ function newCheckpoint(target, types) {
   return checkpoint;
 }
 
-function restoreRoom(record, etag, previous, replayRecent = false) {
+function restoreRoom(record, etag, previous) {
   if (record.closed || Date.now() - record.savedAt > ROOM_LIFETIME) {
     if (previous) removeRoom(previous, 'This room has closed.');
     return;
@@ -87,8 +87,10 @@ function restoreRoom(record, etag, previous, replayRecent = false) {
     if (record.flick) game.shot(record.flick.turn, record.flick);
     const age = Date.now() - record.playAt;
     const animateDrop = previous && game.phase === 'drop' && age < REFRESH_INTERVAL + 1200;
-    const animateRemoteShot = previous && replayRecent && record.flick && age < MATCH_REFRESH_INTERVAL + 1500;
-    const steps = animateRemoteShot || animateDrop ? 0 : Math.min(Math.floor(Math.max(0, age) / (DT * 1000)), 1200);
+    // Viewers who already had the room see the accepted action from its start.
+    // A fresh instance catches up to the saved match time when it opens a room.
+    const animateFlick = previous && record.flick;
+    const steps = animateFlick || animateDrop ? 0 : Math.min(Math.floor(Math.max(0, age) / (DT * 1000)), 1200);
     for (let step = 0; step < steps && ['drop', 'moving'].includes(game.phase); step++) game.tick();
   }
   const room = {record, etag, game, nextRefresh: Date.now() + refreshInterval(record), idleSince: 0};
@@ -125,7 +127,7 @@ async function findRoom(code, refresh = false) {
     removeRoom(previous, 'This room has expired.');
     return;
   }
-  return restoreRoom(result.record, result.etag, previous, true);
+  return restoreRoom(result.record, result.etag, previous);
 }
 
 function enqueue(code, operation) {
