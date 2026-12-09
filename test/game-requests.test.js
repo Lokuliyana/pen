@@ -39,3 +39,15 @@ test('a retry does not replay a mutation on a new connection', () => {
   assert.equal(calls.length, 1);
   assert.deepEqual(replies, [[timeout, undefined]]);
 });
+
+test('a join started before the first connection can retry while connecting', () => {
+  const {socket, calls} = connection();
+  const replies = [];
+  Object.assign(socket, {id: undefined, connected: false, active: true});
+  gameRequests(socket)('join', {code: '123456'}, 7500, (...reply) => replies.push(reply));
+  calls[0].reply(new Error('timeout'));
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].data, calls[0].data);
+  calls[1].reply(null, {player: 1});
+  assert.deepEqual(replies, [[null, {player: 1}]]);
+});

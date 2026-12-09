@@ -7,7 +7,8 @@ export function gameRequests(socket) {
 
     function send(retry) {
       socket.timeout(timeout).emit(event, data, (error, response) => {
-        if (error && retry && socket.connected && socket.id === connection) send(false);
+        const canRetry = connection ? socket.connected && socket.id === connection : socket.active;
+        if (error && retry && canRetry) send(false);
         else done(error, response);
       });
     }

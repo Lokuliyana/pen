@@ -216,10 +216,6 @@ async function enterMatch(watch = false) {
     return;
   }
   const inBrowser = mode === 'solo' || mode === 'local';
-  if (!inBrowser && !socket.connected) {
-    setupError('Connecting to the game server. Try again in a moment.');
-    return;
-  }
 
   const joining = mode === 'join';
   const opponent = mode === 'solo' ? types[(types.indexOf(chosen[0]) + 1) % types.length] : chosen[1];
