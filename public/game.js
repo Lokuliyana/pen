@@ -20,12 +20,13 @@ const roster = {
   slim: {name: 'Slim', style: 'Speed class', color: '#674a86', description: 'Flicks fast and slides far, but is easier to knock off.'},
 };
 const types = Object.keys(roster);
-const names = ['', ''];
-const chosen = ['classic', 'slim'];
+const names = ['', '', '', ''];
+const chosen = ['classic', 'slim', 'grip', 'heavy'];
 const gameModes = {solo: 'Solo versus CPU', local: 'Local versus', create: 'Host private room', join: 'Join private room'};
 let currentScreen = 'title';
 let mode = 'solo';
 let seat = 0;
+const selectedPlayerCount = () => Number(document.querySelector('[name=players]:checked').value);
 let preview;
 let previewUnavailable = false;
 let arena;
@@ -44,12 +45,12 @@ let queuedAim;
 let aimSendTimer;
 let rivalAim;
 const roomStorageKey = 'pen-fight-room';
+const roomCodePattern = /^(?:[a-f0-9]{6}|[a-f0-9]{12})$/i;
 let drag;
 let keyboardAim;
 let pending = false;
 let requestId = 0;
 let readyMarkup = '';
-let versusTimer;
 let notificationTimer;
 let rematchPending = false;
 const sound = classroomSounds();
@@ -144,16 +145,26 @@ function openGarage(nextMode, nextSeat = 0) {
   seat = nextSeat;
   show('garage');
   get('mode-label').textContent = gameModes[mode] + (mode === 'local' ? ' / Player ' + (seat + 1) : '');
-  get('garage-back').textContent = seat ? '← Player 1' : mode === 'create' || mode === 'join' ? '← Online room' : '← Main menu';
+  get('garage-back').textContent = seat ? '← Player ' + seat : mode === 'create' || mode === 'join' ? '← Online room' : '← Main menu';
   get('player-name').value = names[seat];
   get('player-name').placeholder = 'Player ' + (mode === 'join' ? 2 : seat + 1);
   get('name-label').textContent = mode === 'local' ? 'Player ' + (seat + 1) + ' name' : 'Player name';
-  get('match-length').hidden = mode === 'join';
-  setReadyLabel(mode === 'local' && seat === 0 ? 'Lock in / Player 2' : mode === 'join' ? 'Join match' : mode === 'create' ? 'Open room' : 'Enter arena');
+  get('match-length').hidden = mode === 'join' || seat > 0;
+  get('player-count').hidden = !(mode === 'create' || (mode === 'local' && seat === 0));
+  get('watch').hidden = mode !== 'join';
+  setGarageAction();
   setupError();
   select(chosen[seat], false);
   get('pen-roster').querySelector('[aria-pressed=true]').focus({preventScroll: true});
 }
+
+function setGarageAction() {
+  const nextSeat = mode === 'local' && seat + 1 < selectedPlayerCount();
+  setReadyLabel(nextSeat ? 'Lock in / Player ' + (seat + 2) :
+    mode === 'join' ? 'Join match' : mode === 'create' ? 'Open room' : 'Enter arena');
+}
+
+get('player-count').addEventListener('change', setGarageAction);
 
 for (const [type, pen] of Object.entries(roster)) {
   const button = document.createElement('button');
@@ -188,12 +199,13 @@ function cancelSetup() {
   get('ready').disabled = false;
 }
 
-async function enterMatch() {
+async function enterMatch(watch = false) {
   if (pending) return;
   void unlockSound();
   names[seat] = get('player-name').value.trim();
-  if (mode === 'local' && seat === 0) {
-    openGarage('local', 1);
+  const count = ['create', 'local'].includes(mode) ? selectedPlayerCount() : 2;
+  if (mode === 'local' && seat + 1 < count) {
+    openGarage('local', seat + 1);
     return;
   }
   const inBrowser = mode === 'solo' || mode === 'local';
@@ -209,6 +221,11 @@ async function enterMatch() {
     pen: chosen[0],
     other: names[1],
     otherPen: opponent,
+    names: names.slice(0, count),
+    pens: mode === 'solo' ? [chosen[0], opponent] : chosen.slice(0, count),
+    count,
+    scatter: true,
+    watch,
     target: Number(document.querySelector('[name=target]:checked').value),
     local: mode === 'local',
     solo: mode === 'solo',
@@ -231,7 +248,7 @@ async function enterMatch() {
     browserMatch.start();
     return;
   }
-  socket.timeout(5000).emit(joining ? 'join' : 'create', data, (error, response) => {
+  socket.timeout(7500).emit(joining ? 'join' : 'create', data, (error, response) => {
     if (attempt !== requestId) {
       if (!error && response?.code) socket.emit('leave');
       return;
@@ -243,11 +260,13 @@ async function enterMatch() {
       return;
     }
     startMatch(response);
+    if (response.spectator && !watch) notify('All player seats are filled. You joined as a spectator.');
   });
 }
 
 function startMatch(response) {
   session = response;
+  get('view-mode').hidden = !response.spectator;
   if (response.token) storeRoom(response);
   show('game', false);
   try {
@@ -268,7 +287,6 @@ function startMatch(response) {
 }
 
 function leaveMatch(destination = 'title', message) {
-  clearTimeout(versusTimer);
   sound.clear();
   if (session?.code && socket.connected) socket.emit('leave');
   if (session?.code || reconnecting) storeRoom();
@@ -289,7 +307,7 @@ function leaveMatch(destination = 'title', message) {
   arena?.resetView();
   selectCamera(defaultCameraButton);
   if (document.fullscreenElement === get('app')) void document.exitFullscreen().catch(() => {});
-  for (const id of ['lobby', 'versus', 'result']) get(id).hidden = true;
+  for (const id of ['lobby', 'result']) get(id).hidden = true;
   clearAim();
   show(destination);
   if (message) notify(message);
@@ -319,7 +337,7 @@ function clearAim() {
 }
 
 function canAim() {
-  return session && !onlineFlick && state?.ready && state.phase === 'aim' && get('versus').hidden &&
+  return session && !session.spectator && !onlineFlick && state?.ready && state.phase === 'aim' &&
     playersConnected() &&
     !controls.open && !cameraPicker.open && (session.local || state.turn === session.player);
 }
@@ -405,14 +423,14 @@ function shootOnline(shot) {
     clearOnlineFlick();
     arena.update(state, player);
     refreshHud(state);
-    if (error) notify('The server did not respond. Try the flick again.');
+    notify(error ? 'The server did not respond. Try the flick again.' : 'The flick was not accepted. Try again.');
   });
   showFlickPreview(flick, shot);
 }
 
 function showFlickPreview(flick, shot) {
   const initialState = state;
-  const player = session.player;
+  const player = session.spectator ? state.turn : session.player;
   void browserSimulation?.then(simulation => {
     if (onlineFlick !== flick || state.turn !== flick.turn) return;
     flick.stop = simulation?.previewFlick(initialState, shot, next => {
@@ -429,15 +447,6 @@ function finishDrag(event) {
   else clearAim();
 }
 
-function showVersus(next) {
-  get('versus-left').textContent = next.names[0];
-  get('versus-right').textContent = next.names[1];
-  get('versus').hidden = false;
-  clearTimeout(versusTimer);
-  versusTimer = setTimeout(() => { get('versus').hidden = true; }, 1450);
-  void sound.play('bell');
-}
-
 function showResult(next, previous) {
   const done = next.phase === 'won';
   let winner = next.score.findIndex((score, index) => score > previous.score[index]);
@@ -447,46 +456,55 @@ function showResult(next, previous) {
   const wonHere = session.local || session.player === winner;
   get('result-label').textContent = done ? 'Match complete' : 'Round ' + next.round + ' complete';
   get('result-title').textContent = done ?
-    (session.local ? winnerName + ' wins' : wonHere ? 'Victory' : 'Defeat') :
-    (winnerName ? winnerName + ' scores' : 'Double fall');
+    (session.local || session.spectator ? winnerName + ' wins' : wonHere ? 'Victory' : 'Defeat') :
+    (winnerName ? winnerName + ' scores' : 'Round drawn');
   get('result-description').textContent = done ? winnerName + ' takes the duel.' :
-    winnerName ? 'First to ' + next.target + ' wins.' : 'Both pens fell. No point awarded.';
+    winnerName ? 'First to ' + next.target + ' wins.' : 'All pens fell. No point awarded.';
   get('result-score').textContent = next.score.join('  /  ');
   get('result').style.setProperty('--winner', winner === 1 ? 'var(--red)' : 'var(--blue)');
   get('next').firstChild.textContent = done ? 'Rematch ' : 'Next round ';
+  get('next').hidden = Boolean(session.spectator);
   get('next').disabled = false;
   rematchPending = false;
   get('result').hidden = false;
-  get('next').focus({preventScroll: true});
+  (session.spectator ? get('result-exit') : get('next')).focus({preventScroll: true});
 }
 
 function refreshHud(next) {
   const markup = JSON.stringify([next.phase, next.turn, next.round, next.score, next.target, next.names,
-    next.types, next.ready, next.connected, next.away, Boolean(rivalAim)]);
+    next.types, next.ready, next.connected, next.away, next.fallen, Boolean(rivalAim)]);
   if (markup === readyMarkup) return;
   readyMarkup = markup;
-  for (const [index, id] of ['left', 'right'].entries()) {
+  get('game').dataset.players = next.types.length;
+  for (const [index, id] of ['left', 'right', 'third', 'fourth'].entries()) {
     const tile = get(id);
+    tile.hidden = index >= next.types.length;
+    if (tile.hidden) continue;
     tile.dataset.active = String(next.phase === 'aim' && next.ready && next.turn === index);
-    tile.querySelector('strong').textContent = next.names[index];
-    tile.querySelector('.loadout').textContent = next.solo && index === 1 ? roster[next.types[index]].name + ' / CPU' : roster[next.types[index]].name;
+    tile.dataset.fallen = String(Boolean(next.fallen?.[index]));
+    tile.querySelector('strong').textContent = next.names[index] || 'Open seat';
+    const penName = roster[next.types[index]].name;
+    tile.querySelector('.loadout').textContent = next.fallen?.[index] ? 'Out this round' : next.solo && index === 1 ? penName + ' / CPU' : penName;
     tile.querySelector('b').textContent = next.score[index];
   }
   get('round').textContent = 'ROUND ' + String(next.round).padStart(2, '0');
   get('goal').textContent = 'FIRST TO ' + next.target;
   const status = get('status');
-  status.style.setProperty('--turn-color', next.turn ? 'var(--red)' : 'var(--blue)');
+  status.style.setProperty('--turn-color', ['var(--blue)', 'var(--red)', '#35674d', '#78528b'][next.turn]);
   let label = 'Pens in motion';
   let hint = 'Watch the desk edge.';
   if (!next.ready) {
-    label = 'Waiting for rival';
-    hint = 'Share your private room to start.';
+    label = 'Waiting for players';
+    hint = session.spectator ? 'Watching this room.' : 'Share your private room to start.';
+  } else if (next.phase === 'drop') {
+    label = 'Pens dropping';
+    hint = 'Get ready to flick.';
   } else if (next.connected?.includes(false)) {
     label = 'Rival reconnecting';
     hint = 'Your match will resume when they return.';
   } else if (next.phase === 'aim') {
     const yourTurn = session.local || session.player === next.turn;
-    const rivalAway = next.away?.[1 - session.player];
+    const rivalAway = yourTurn ? next.away?.some((away, index) => index !== session.player && away) : next.away?.[next.turn];
     label = session.local ? next.names[next.turn] + ' to flick' : yourTurn ? 'Your turn' :
       next.names[next.turn] + (rivalAim ? ' is aiming' : rivalAway ? ' is away' : ' to flick');
     hint = rivalAim ? 'Watch your rival line up the shot.' : yourTurn ?
@@ -504,18 +522,20 @@ function receiveState(next) {
   if (!session || !arena) return;
   const previous = state;
   state = next;
-  if (next.phase !== 'aim' || previous?.turn !== next.turn || !playersConnected() || next.away?.[1 - session.player]) {
+  if (next.phase !== 'aim' || previous?.turn !== next.turn || !playersConnected() || next.away?.[next.turn]) {
     clearRivalAim();
   }
   if (onlineFlick && (next.turn !== onlineFlick.turn || next.phase === 'round' || next.phase === 'won')) {
     clearOnlineFlick();
   }
-  if (!onlineFlick?.stop) arena.update(next, session.local ? next.turn : session.player);
+  if (!onlineFlick?.stop) arena.update(next, session.local || session.spectator ? next.turn : session.player);
   refreshHud(next);
-  get('lobby').hidden = next.ready;
-  if (!next.ready) get('lobby-code').textContent = session.code;
-  if (next.ready && playersConnected() && next.phase === 'aim' &&
-      (!previous?.ready || previous.phase === 'won')) showVersus(next);
+  get('lobby').hidden = next.ready || Boolean(session.spectator);
+  if (!next.ready && !session.spectator) {
+    get('lobby-code').textContent = session.code;
+    get('lobby-seats').textContent = next.names.filter(Boolean).length + ' of ' + next.types.length + ' seats filled. Share the invite to start.';
+  }
+  if (next.ready && next.phase === 'drop' && (!previous?.ready || previous.phase !== 'drop')) void sound.play('bell');
   if (previous?.phase !== next.phase || previous.turn !== next.turn || !playersConnected()) {
     clearAim();
   }
@@ -559,7 +579,6 @@ socket.on('pen-sounds', cues => { if (session?.code) playPenSounds(cues); });
 socket.on('ended', message => { if (session?.code) leaveMatch('online', message); });
 socket.on('disconnect', () => {
   if (!session?.code) return;
-  if (!session.token) return leaveMatch('title', 'Connection lost. Start a new match once you reconnect.');
   roomResume = undefined;
   clearOnlineFlick();
   clearRivalAim();
@@ -580,11 +599,13 @@ function storeRoom(room) {
 }
 
 function resumeRoom() {
-  if (!socket.connected || document.hidden || !savedRoom || roomResume) return;
+  const watching = session?.spectator;
+  if (!socket.connected || document.hidden || (!savedRoom && !watching) || roomResume) return;
   reconnecting = true;
   get('reconnecting').hidden = false;
   const attempt = roomResume = {};
-  socket.timeout(4500).emit('resume', savedRoom, (error, response) => {
+  const credentials = watching ? {code: session.code, watch: true} : savedRoom;
+  socket.timeout(7500).emit(watching ? 'join' : 'resume', credentials, (error, response) => {
     if (roomResume !== attempt) return;
     roomResume = undefined;
     if (error && !socket.connected) return;
@@ -648,10 +669,11 @@ get('join-form').onsubmit = event => {
 get('garage-back').onclick = () => {
   if (pending) return;
   names[seat] = get('player-name').value.trim();
-  if (seat) openGarage('local');
+  if (seat) openGarage('local', seat - 1);
   else show(mode === 'join' || mode === 'create' ? 'online' : 'title');
 };
-get('ready').onclick = enterMatch;
+get('ready').onclick = () => enterMatch();
+get('watch').onclick = () => enterMatch(true);
 get('player-name').addEventListener('keydown', event => {
   if (event.key === 'Enter') enterMatch();
 });
@@ -671,7 +693,7 @@ get('sound').onclick = async () => {
 };
 get('exit').onclick = get('result-exit').onclick = () => leaveMatch();
 get('next').onclick = () => {
-  if (!session || rematchPending || !playersConnected()) return;
+  if (!session || session.spectator || rematchPending || !playersConnected()) return;
   rematchPending = true;
   get('next').disabled = true;
   if (browserMatch) browserMatch.next();
@@ -734,7 +756,11 @@ document.addEventListener('keydown', event => {
 
   event.preventDefault();
   const pen = state.pens[state.turn].p;
-  const rival = state.pens[1 - state.turn].p;
+  const rival = state.pens.reduce((nearest, pose, index) => {
+    if (index === state.turn || state.fallen?.[index]) return nearest;
+    const distance = Math.hypot(pose.p.x - pen.x, pose.p.z - pen.z);
+    return !nearest || distance < nearest.distance ? {p: pose.p, distance} : nearest;
+  }, null)?.p ?? {x: -pen.x, z: -pen.z};
   keyboardAim ??= {angle: Math.atan2(rival.z - pen.z, rival.x - pen.x), power: .5};
   if (event.code === 'ArrowLeft') keyboardAim.angle -= .085;
   if (event.code === 'ArrowRight') keyboardAim.angle += .085;
@@ -754,7 +780,7 @@ document.addEventListener('keydown', event => {
 const inviteCode = new URLSearchParams(location.search).get('room');
 try {
   const stored = JSON.parse(sessionStorage.getItem(roomStorageKey));
-  if (stored?.token && /^[A-F0-9]{6}$/.test(stored.code) && (!inviteCode || stored.code === inviteCode.toUpperCase())) {
+  if (stored?.token && roomCodePattern.test(stored.code) && (!inviteCode || stored.code === inviteCode.toUpperCase())) {
     savedRoom = stored;
     reconnecting = true;
     get('reconnecting').hidden = false;
@@ -763,7 +789,7 @@ try {
 } catch {
   // A room invite still works when this browser cannot read saved state.
 }
-if (!savedRoom && inviteCode && /^[a-f0-9]{6}$/i.test(inviteCode)) {
+if (!savedRoom && inviteCode && roomCodePattern.test(inviteCode)) {
   get('room-input').value = inviteCode;
   openGarage('join');
 }

@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.17.3",
+    "@vercel/blob": "2.6.1",
     "express": "4.21.2",
     "socket.io": "4.8.1",
     "three": "0.174.0"

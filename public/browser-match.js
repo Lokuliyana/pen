@@ -29,8 +29,9 @@ function physicsFrames(step, render) {
 }
 
 export function createBrowserMatch(data, publish, playSounds) {
-  const game = new Match(data.target, [data.pen, data.otherPen]);
-  const names = [data.name || 'Player 1', data.solo ? 'Desk Rook' : data.other || 'Player 2'];
+  const game = new Match(data.target, data.pens ?? [data.pen, data.otherPen], {scatter: data.scatter === true});
+  const names = (data.names ?? [data.name, data.other]).map((name, index) => name || 'Player ' + (index + 1));
+  if (data.solo) names[1] = 'Desk Rook';
   let dirty = true;
 
   function publishState() {
@@ -39,14 +40,14 @@ export function createBrowserMatch(data, publish, playSounds) {
 
   const frames = physicsFrames(now => {
     if (data.solo) game.tickBot(now);
-    if (game.phase !== 'moving') return;
+    if (!['moving', 'drop'].includes(game.phase)) return;
     dirty = true;
     const sounds = game.tick();
     if (sounds?.length) playSounds(sounds);
   }, () => {
     if (dirty) publishState();
     dirty = false;
-    return game.phase === 'moving' || (data.solo && game.phase === 'aim' && game.turn === 1);
+    return ['moving', 'drop'].includes(game.phase) || (data.solo && game.phase === 'aim' && game.turn === 1);
   });
 
   return {

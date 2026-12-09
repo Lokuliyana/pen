@@ -39,6 +39,13 @@ export function createCameraRig(camera, portraitWall) {
         offset.set(1.8 * scale, 10 * scale, 12.7 * scale);
         fov = 44;
       }
+    } else if ((view === 'pov' || view === 'close') && pens?.length > 2) {
+      focus.set(0, .06, 0);
+      if (view === 'pov') {
+        const own = pens[player] ?? pens[0];
+        offset.set((own.x < 0 ? -5.3 : 5.3) * scale, 8.9 * scale, (own.z < 0 ? -3.4 : 3.4) * scale);
+      } else offset.set(2.7 * scale, 8.3 * scale, 7.9 * scale);
+      fov = phone ? 49 : 44;
     } else if ((view === 'pov' || view === 'close') && pens) {
       const own = pens[player];
       const rival = pens[1 - player];
@@ -97,8 +104,8 @@ export function createCameraRig(camera, portraitWall) {
   return {
     frame,
     track(state, perspectivePlayer) {
-      player = perspectivePlayer;
-      if (state.ready && (state.phase === 'aim' || !pens)) {
+      player = perspectivePlayer ?? state.turn;
+      if (state.ready && (state.phase === 'aim' || state.phase === 'drop' || !pens)) {
         pens = state.pens.map(pen => pen.p);
       }
     },

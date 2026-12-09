@@ -8,7 +8,7 @@ import {DESK_WIDTH, DESK_DEPTH, FLOOR_Y, MIN_PULL, MAX_PULL} from './arena-confi
 
 const loader = new GLTFLoader();
 const pens = new Map();
-export const teams = [0x254f97, 0xa43731];
+export const teams = [0x254f97, 0xa43731, 0x35674d, 0x78528b];
 
 function material(color, extra = {}) {
   return new THREE.MeshStandardMaterial({color, roughness: .49, ...extra});
@@ -489,16 +489,21 @@ export function createArena(host, input) {
     if (!state) return;
     pawns.forEach(({group, marker}, index) => {
       const pose = state.pens[index];
+      group.visible = Boolean(pose);
+      if (!pose) {
+        marker.visible = false;
+        return;
+      }
       cameraTarget.copy(pose.p);
       rotation.copy(pose.q);
-      if (rerenderPositions || state.phase !== 'moving') {
+      if (rerenderPositions || !['moving', 'drop'].includes(state.phase)) {
         group.position.copy(cameraTarget);
         group.quaternion.copy(rotation);
       } else {
         group.position.lerp(cameraTarget, .42);
         group.quaternion.slerp(rotation, .48);
       }
-      marker.visible = state.ready && state.phase === 'aim' && group.position.y > 0;
+      marker.visible = state.ready && state.phase === 'aim' && !state.fallen?.[index] && group.position.y > 0;
       marker.position.x = group.position.x;
       marker.position.z = group.position.z;
       marker.material.opacity = index === state.turn ? .92 : .23;
@@ -517,7 +522,7 @@ export function createArena(host, input) {
       state = next;
       pawns.forEach((pawn, index) => {
         const type = next.types[index];
-        if (pawn.type === type) return;
+        if (!type || pawn.type === type) return;
         pawn.type = type;
         void penModel(type).then(model => {
           if (pawn.type !== type) return;

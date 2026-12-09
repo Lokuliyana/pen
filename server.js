@@ -4,9 +4,10 @@ import {randomBytes} from 'node:crypto';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {Server} from 'socket.io';
-import {Match} from './physics.js';
+import {DT, Match} from './physics.js';
 import {MAX_PULL} from './public/arena-config.js';
 import {validPen} from './public/profiles.js';
+import {durableRooms, loadRoomRecord, ROOM_LIFETIME, RoomConflict, saveRoomRecord} from './room-store.js';
 
 const app = express();
 const http = createServer(app);
@@ -22,7 +23,10 @@ const io = new Server({
   },
 });
 const rooms = new Map();
-const reconnectGrace = 120_000;
+const roomQueues = new Map();
+const CONNECTION_LEASE = 310_000;
+const REFRESH_INTERVAL = 4000;
+const MATCH_REFRESH_INTERVAL = 2000;
 let gameLoop;
 
 app.use(express.static('public'));
@@ -35,196 +39,363 @@ function playerName(value) {
   return typeof value === 'string' ? value.trim().slice(0, 18) : '';
 }
 
-function isReady(room) {
-  return room.local || room.solo || room.ids.length === 2;
+function ready(room) {
+  return room.record.seats.length === room.record.count;
+}
+
+function connected(seat) {
+  return Boolean(seat.id && (io.sockets.sockets.has(seat.id) || seat.onlineUntil > Date.now()));
 }
 
 function canPlay(room) {
-  return isReady(room) && room.ids.every(Boolean);
+  return ready(room) && room.record.seats.every(connected);
 }
 
-function broadcast(room, transient = false) {
-  const recipients = io.to(room.code);
-  (transient ? recipients.volatile : recipients).emit('state', {
-    ...room.game.state(),
-    ready: isReady(room),
-    names: room.names,
-    solo: room.solo,
-    connected: room.ids.map(Boolean),
-    away: room.away,
+function emitState(room, recipients = io.to(room.record.code)) {
+  const {record, game} = room;
+  recipients.emit('state', {
+    ...game.state(),
+    ready: ready(room),
+    names: Array.from({length: record.count}, (_, index) => record.seats[index]?.name ?? ''),
+    connected: record.seats.map(connected),
+    away: record.seats.map(seat => Boolean(io.sockets.sockets.get(seat.id)?.data.away)),
   });
 }
 
-function leave(socket) {
-  const room = rooms.get(socket.data.code);
-  if (room) closeRoom(room, 'Your rival left the match.', socket.id);
+function matchFrom(checkpoint) {
+  const game = new Match(checkpoint.target, checkpoint.types, {scatter: true});
+  game.restore(checkpoint);
+  return game;
 }
 
-function closeRoom(room, message, leavingId) {
-  room.game.dispose();
-  rooms.delete(room.code);
-  room.expiry.forEach(clearTimeout);
-  if (rooms.size === 0) {
-    clearInterval(gameLoop);
-    gameLoop = undefined;
-  }
-  for (const id of room.ids) {
-    const player = io.sockets.sockets.get(id);
-    if (!player) continue;
-    player.leave(room.code);
-    player.data.code = null;
-    if (id !== leavingId) player.emit('ended', message);
-  }
+function newCheckpoint(target, types) {
+  const game = new Match(target, types, {scatter: true});
+  const checkpoint = game.checkpoint();
+  game.dispose();
+  return checkpoint;
 }
 
-function disconnect(socket) {
-  const room = rooms.get(socket.data.code);
-  const player = room?.ids.indexOf(socket.id);
-  if (!room || player < 0) return;
-  if (room.local || room.solo) {
-    closeRoom(room);
+function restoreRoom(record, etag, previous) {
+  if (record.closed || Date.now() - record.savedAt > ROOM_LIFETIME) {
+    if (previous) removeRoom(previous, 'This room has closed.');
     return;
   }
-  room.ids[player] = null;
-  room.away[player] = false;
-  room.expiry[player] = setTimeout(() => closeRoom(room, 'Your rival did not reconnect. The room expired.'), reconnectGrace);
-  room.expiry[player].unref();
-  broadcast(room);
-}
-
-function attachPlayer(room, socket, player, acknowledge) {
-  socket.data.code = room.code;
-  socket.join(room.code);
-  acknowledge({code: room.code, player, local: room.local, solo: room.solo, token: room.tokens[player]});
-  broadcast(room);
-}
-
-function resumeRoom(socket, data, acknowledge) {
-  if (typeof acknowledge !== 'function') return;
-  const room = rooms.get(data?.code);
-  const player = typeof data?.token === 'string' ? room?.tokens.indexOf(data.token) : -1;
-  if (!room || player < 0) return acknowledge({error: 'This room has expired. Create a new room and copy a new invite.'});
-  if (room.ids.includes(socket.id) && room.ids[player] !== socket.id) {
-    return acknowledge({error: 'This tab already has a seat in the room.'});
+  const hasLocalPlayer = record.seats.some(seat => io.sockets.sockets.has(seat.id));
+  const sameAction = previous?.record.action === record.action && !(previous.playbackOnly && hasLocalPlayer);
+  if (previous && !sameAction) previous.game.dispose();
+  const game = sameAction ? previous.game : matchFrom(record.checkpoint);
+  const playbackOnly = sameAction ? previous.playbackOnly : Boolean(previous && record.flick && !hasLocalPlayer &&
+    Date.now() - record.playAt < MATCH_REFRESH_INTERVAL + 1200);
+  if (!sameAction && record.playAt) {
+    if (record.flick) game.shot(record.flick.turn, record.flick);
+    const steps = playbackOnly ? 0 : Math.min(Math.floor(Math.max(0, Date.now() - record.playAt) / (DT * 1000)), 1200);
+    for (let step = 0; step < steps && ['drop', 'moving'].includes(game.phase); step++) game.tick();
   }
-  if (socket.data.code && socket.data.code !== room.code) leave(socket);
-  const previous = io.sockets.sockets.get(room.ids[player]);
-  if (previous && previous !== socket) {
-    previous.leave(room.code);
-    previous.data.code = null;
-    previous.emit('ended', 'This room was reopened in another tab.');
-  }
-  clearTimeout(room.expiry[player]);
-  room.ids[player] = socket.id;
-  room.away[player] = false;
-  attachPlayer(room, socket, player, acknowledge);
-}
-
-function createRoom(socket, data, acknowledge) {
-  if (typeof acknowledge !== 'function') return;
-  leave(socket);
-  if (rooms.size >= 200) return acknowledge({error: 'Server busy. Try again in a moment.'});
-  let code;
-  do {
-    code = randomBytes(3).toString('hex').toUpperCase();
-  } while (rooms.has(code));
-
-  const solo = data.solo === true;
-  const local = !solo && data.local === true;
-  const target = [3, 5, 7].includes(data.target) ? data.target : 5;
-  let opponent = 'Waiting…';
-  if (solo) opponent = 'Desk Rook';
-  else if (local) opponent = playerName(data.other) || 'Player 2';
-  const room = {
-    code,
-    local,
-    solo,
-    ids: [socket.id],
-    tokens: [randomBytes(24).toString('base64url')],
-    expiry: [],
-    away: [false],
-    names: [playerName(data.name) || 'Player 1', opponent],
-    game: new Match(target, [validPen(data.pen), validPen(data.otherPen)]),
-  };
-
-  rooms.set(code, room);
+  const room = {record, etag, game, playbackOnly, nextRefresh: Date.now() + refreshInterval(record), idleSince: 0};
+  rooms.set(record.code, room);
   gameLoop ??= setInterval(tickRooms, 1000 / 120);
-  attachPlayer(room, socket, 0, acknowledge);
+  return room;
 }
 
-function joinRoom(socket, data, acknowledge) {
-  if (typeof acknowledge !== 'function') return;
-  const code = typeof data.code === 'string' ? data.code.trim().toUpperCase() : '';
-  const room = rooms.get(code);
-  if (!room || isReady(room) || room.ids.includes(socket.id)) {
-    return acknowledge({error: 'Room unavailable. Check the code or ask for a new invite.'});
+function removeRoom(room, message, leavingId) {
+  const {code} = room.record;
+  room.game.dispose();
+  rooms.delete(code);
+  if (!message) return;
+  for (const id of io.sockets.adapter.rooms.get(code) ?? []) {
+    const socket = io.sockets.sockets.get(id);
+    if (!socket) continue;
+    socket.data.code = null;
+    socket.leave(code);
+    if (id !== leavingId) socket.emit('ended', message);
   }
+}
 
-  leave(socket);
-  room.game.types[1] = validPen(data.pen);
-  room.game.reset();
-  room.ids.push(socket.id);
-  room.tokens.push(randomBytes(24).toString('base64url'));
-  room.away.push(false);
-  room.names[1] = playerName(data.name) || 'Player 2';
-  attachPlayer(room, socket, 1, acknowledge);
+async function findRoom(code, refresh = false) {
+  const previous = rooms.get(code);
+  if (previous && !refresh && Date.now() - previous.record.savedAt <= ROOM_LIFETIME) return previous;
+  if (!durableRooms) return previous;
+  const result = await loadRoomRecord(code, previous?.etag);
+  if (!result) {
+    if (previous) removeRoom(previous, 'This room has closed.');
+    return;
+  }
+  if (result.unchanged && Date.now() - previous.record.savedAt <= ROOM_LIFETIME) return previous;
+  if (result.unchanged) {
+    removeRoom(previous, 'This room has expired.');
+    return;
+  }
+  return restoreRoom(result.record, result.etag, previous);
+}
+
+function enqueue(code, operation) {
+  const prior = roomQueues.get(code) ?? Promise.resolve();
+  const result = prior.catch(() => {}).then(operation);
+  roomQueues.set(code, result);
+  return result.finally(() => {
+    if (roomQueues.get(code) === result) roomQueues.delete(code);
+  });
+}
+
+function withRoom(code, operation) {
+  return enqueue(code, async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const room = await findRoom(code, attempt > 0);
+      if (!room) return {error: 'Room unavailable. Check the invite link.'};
+      try {
+        return await operation(room);
+      } catch (error) {
+        if (!(error instanceof RoomConflict) || attempt === 2) throw error;
+      }
+    }
+  });
+}
+
+async function commit(room, changes) {
+  const record = {...room.record, ...changes, savedAt: Date.now()};
+  const etag = await saveRoomRecord(record, room.etag);
+  return restoreRoom(record, etag, room);
+}
+
+function makeSeat(socket, data, index) {
+  return {
+    id: socket.id,
+    token: randomBytes(24).toString('base64url'),
+    name: playerName(data.name) || 'Player ' + (index + 1),
+    pen: validPen(data.pen),
+    onlineUntil: Date.now() + CONNECTION_LEASE,
+  };
+}
+
+function attach(socket, room, player, spectator, acknowledge) {
+  const {code, seats} = room.record;
+  socket.data.code = code;
+  socket.data.away = false;
+  socket.join(code);
+  acknowledge({code, player, spectator, durable: durableRooms, token: spectator ? undefined : seats[player].token});
+  emitState(room);
+}
+
+function roomCode(data) {
+  const code = typeof data?.code === 'string' ? data.code.trim().toUpperCase() : '';
+  return /^(?:[A-F0-9]{6}|[A-F0-9]{12})$/.test(code) ? code : undefined;
+}
+
+async function createRoom(socket, data, acknowledge) {
+  if (rooms.size >= 200) return {error: 'Server busy. Try again in a moment.'};
+  await depart(socket, true);
+  const count = [2, 3, 4].includes(data.count) ? data.count : 2;
+  const target = [3, 5, 7].includes(data.target) ? data.target : 5;
+  const seats = [makeSeat(socket, data, 0)];
+  const types = [seats[0].pen, ...Array(count - 1).fill('classic')];
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const code = randomBytes(6).toString('hex').toUpperCase();
+    if (rooms.has(code)) continue;
+    const record = {
+      code, count, seats, checkpoint: newCheckpoint(target, types),
+      action: 0, playAt: null, flick: null, savedAt: Date.now(),
+    };
+    try {
+      const etag = await saveRoomRecord(record);
+      attach(socket, restoreRoom(record, etag), 0, false, acknowledge);
+      return;
+    } catch (error) {
+      if (!(error instanceof RoomConflict)) throw error;
+    }
+  }
+  return {error: 'Could not open the room. Try again.'};
+}
+
+async function joinRoom(socket, data, acknowledge) {
+  const code = roomCode(data);
+  if (!code) return {error: 'Enter a valid room code.'};
+  if (socket.data.code && socket.data.code !== code) await depart(socket, true);
+  return withRoom(code, async room => {
+    const {record} = room;
+    if (record.seats.some(seat => seat.id === socket.id)) return {error: 'You are already in this room.'};
+    if (data.watch || ready(room)) {
+      const viewers = io.sockets.adapter.rooms.get(code)?.size ?? 0;
+      if (viewers >= 32) return {error: 'This room has reached its spectator limit.'};
+      attach(socket, room, null, true, acknowledge);
+      return;
+    }
+    const index = record.seats.length;
+    const seats = [...record.seats, makeSeat(socket, data, index)];
+    const types = record.checkpoint.types.slice();
+    types[index] = seats[index].pen;
+    const checkpoint = newCheckpoint(record.checkpoint.target, types);
+    const updated = await commit(room, {
+      seats, checkpoint, action: record.action + 1, playAt: seats.length === record.count ? Date.now() + 150 : null,
+    });
+    attach(socket, updated, index, false, acknowledge);
+  });
+}
+
+async function resumeRoom(socket, data, acknowledge) {
+  const code = roomCode(data);
+  if (!code || typeof data.token !== 'string') return {error: 'This room is no longer available.'};
+  if (socket.data.code && socket.data.code !== code) await depart(socket, true);
+  return withRoom(code, async room => {
+    const {record} = room;
+    const player = record.seats.findIndex(seat => seat.token === data.token);
+    if (player < 0) return {error: 'This seat belongs to another player.'};
+    if (record.seats.some((seat, index) => index !== player && seat.id === socket.id)) {
+      return {error: 'This tab already has a seat in the room.'};
+    }
+    const replaced = io.sockets.sockets.get(record.seats[player].id);
+    const seats = record.seats.map((seat, index) => index === player ?
+      {...seat, id: socket.id, onlineUntil: Date.now() + CONNECTION_LEASE} : seat);
+    const updated = await commit(room, {seats});
+    if (replaced && replaced !== socket) {
+      replaced.leave(code);
+      replaced.data.code = null;
+      replaced.emit('ended', 'This room was reopened in another tab.');
+    }
+    attach(socket, updated, player, false, acknowledge);
+  });
+}
+
+async function depart(socket, explicit) {
+  const code = socket.data.code;
+  if (!code) return;
+  socket.data.code = null;
+  socket.leave(code);
+  if (!rooms.get(code)?.record.seats.some(seat => seat.id === socket.id)) return;
+  await withRoom(code, async room => {
+    const {record} = room;
+    if (!record.seats.some(seat => seat.id === socket.id)) return;
+    if (explicit) {
+      const closed = {code, closed: true, savedAt: Date.now()};
+      await saveRoomRecord(closed, room.etag);
+      removeRoom(room, 'A player left and closed the room.', socket.id);
+    } else {
+      const seats = record.seats.map(seat => seat.id === socket.id ? {...seat, id: null, onlineUntil: 0} : seat);
+      emitState(await commit(room, {seats}));
+    }
+  });
+}
+
+function currentPlayer(socket, room) {
+  return room.record.seats.findIndex(seat => seat.id === socket.id);
+}
+
+async function submitShot(socket, data) {
+  if (!socket.data.code) return false;
+  return withRoom(socket.data.code, async room => {
+    const {game, record} = room;
+    const player = currentPlayer(socket, room);
+    if (!canPlay(room) || !game.canShoot(player, data)) return false;
+    const {dx, dz, offset} = data;
+    const flick = {turn: player, dx, dz, offset};
+    const checkpoint = game.checkpoint();
+    const updated = await commit(room, {checkpoint, action: record.action + 1, playAt: Date.now(), flick});
+    socket.to(record.code).emit('flick', flick);
+    emitState(updated);
+    return true;
+  });
+}
+
+async function nextRound(socket) {
+  if (!socket.data.code) return;
+  await withRoom(socket.data.code, async room => {
+    const {record, game} = room;
+    if (currentPlayer(socket, room) < 0 || !canPlay(room) || !['round', 'won'].includes(game.phase)) return;
+    const nextGame = matchFrom(game.checkpoint());
+    nextGame.next();
+    const checkpoint = nextGame.checkpoint();
+    nextGame.dispose();
+    emitState(await commit(room, {checkpoint, action: record.action + 1, playAt: Date.now() + 150, flick: null}));
+  });
+}
+
+function reportRoomError(error, acknowledge) {
+  console.error('Pen Fight room operation failed:', error.name);
+  acknowledge?.({error: 'Room storage is temporarily unavailable. Please try again.'});
 }
 
 io.on('connection', socket => {
-  socket.on('create', (data, acknowledge) => createRoom(socket, data || {}, acknowledge));
-  socket.on('join', (data, acknowledge) => joinRoom(socket, data || {}, acknowledge));
-  socket.on('resume', (data, acknowledge) => resumeRoom(socket, data, acknowledge));
+  for (const [event, handle] of [['create', createRoom], ['join', joinRoom], ['resume', resumeRoom]]) {
+    socket.on(event, (data, acknowledge) => {
+      if (typeof acknowledge !== 'function') return;
+      void handle(socket, data ?? {}, acknowledge).then(result => {
+        if (result) acknowledge(result);
+      }).catch(error => reportRoomError(error, acknowledge));
+    });
+  }
   socket.on('presence', (away, acknowledge) => {
     const room = rooms.get(socket.data.code);
-    const player = room?.ids.indexOf(socket.id);
-    if (room && player >= 0 && typeof away === 'boolean' && room.away[player] !== away) {
-      room.away[player] = away;
-      if (away) socket.to(room.code).emit('aim', null);
-      broadcast(room);
+    if (room && currentPlayer(socket, room) >= 0 && typeof away === 'boolean' && socket.data.away !== away) {
+      socket.data.away = away;
+      if (away) socket.to(room.record.code).emit('aim', null);
+      emitState(room);
     }
     if (typeof acknowledge === 'function') acknowledge();
   });
   socket.on('aim', data => {
     const room = rooms.get(socket.data.code);
-    const player = room?.ids.indexOf(socket.id);
-    if (!room || !canPlay(room) || room.away[player] || room.game.turn !== player || room.game.phase !== 'aim') return;
-    if (data === null) return socket.to(room.code).emit('aim', null);
+    if (!room || !canPlay(room) || socket.data.away || currentPlayer(socket, room) !== room.game.turn || room.game.phase !== 'aim') return;
+    if (data === null) return socket.to(room.record.code).emit('aim', null);
     const {dx, dz} = data ?? {};
     if (![dx, dz].every(Number.isFinite) || Math.hypot(dx, dz) > MAX_PULL + .001) return;
     const now = performance.now();
     if (now - (socket.data.lastAim ?? -Infinity) < 45) return;
     socket.data.lastAim = now;
-    socket.to(room.code).volatile.emit('aim', {dx, dz});
+    socket.to(room.record.code).volatile.emit('aim', {dx, dz});
   });
   socket.on('shot', (data, acknowledge) => {
-    const room = rooms.get(socket.data.code);
-    const accepted = Boolean(room && canPlay(room) &&
-      room.game.shot(room.local ? room.game.turn : room.ids.indexOf(socket.id), data));
-    if (accepted) {
-      socket.to(room.code).emit('flick', {turn: room.game.turn, dx: data.dx, dz: data.dz, offset: data.offset});
-      broadcast(room);
-    }
-    if (typeof acknowledge === 'function') acknowledge(accepted);
+    void submitShot(socket, data).then(accepted => {
+      if (typeof acknowledge === 'function') acknowledge(accepted === true);
+    }).catch(error => {
+      reportRoomError(error);
+      if (typeof acknowledge === 'function') acknowledge(false);
+    });
   });
-  socket.on('next', () => {
-    const room = rooms.get(socket.data.code);
-    if (room && canPlay(room) && room.game.next()) broadcast(room);
-  });
-  socket.on('leave', () => leave(socket));
-  socket.on('disconnect', () => disconnect(socket));
+  socket.on('next', () => { void nextRound(socket).catch(reportRoomError); });
+  socket.on('leave', () => { void depart(socket, true).catch(reportRoomError); });
+  socket.on('disconnect', () => { void depart(socket, false).catch(reportRoomError); });
 });
+
+function needsRefresh(room) {
+  return !ready(room) || room.record.seats.some(seat => !io.sockets.sockets.has(seat.id));
+}
+
+function refreshInterval(record) {
+  return record.seats.length === record.count ? MATCH_REFRESH_INTERVAL : REFRESH_INTERVAL;
+}
+
+function refreshRoom(room) {
+  const {code} = room.record;
+  room.nextRefresh = Date.now() + refreshInterval(room.record);
+  void enqueue(code, async () => {
+    const previous = rooms.get(code);
+    const updated = await findRoom(code, true);
+    if (updated && updated !== previous) emitState(updated);
+  }).catch(reportRoomError);
+}
 
 let ticks = 0;
 function tickRooms() {
   ticks++;
+  const now = Date.now();
   for (const room of rooms.values()) {
-    if (!isReady(room)) continue;
-    const previousPhase = room.game.phase;
-    if (room.solo) room.game.tickBot(performance.now());
-    const sounds = room.game.tick();
-    if (sounds?.length) io.to(room.code).emit('pen-sounds', sounds);
-    if (room.game.phase !== previousPhase) broadcast(room);
-    else if (room.game.phase === 'moving' && ticks % 4 === 0) broadcast(room, true);
+    const {record, game} = room;
+    if (!io.sockets.adapter.rooms.has(record.code)) {
+      room.idleSince ||= now;
+      if (durableRooms && now - room.idleSince > 10_000 && !roomQueues.has(record.code)) removeRoom(room);
+      continue;
+    }
+    room.idleSince = 0;
+    if (durableRooms && now >= room.nextRefresh && needsRefresh(room) && !roomQueues.has(record.code)) refreshRoom(room);
+    if (!ready(room) || now < record.playAt || !['drop', 'moving'].includes(game.phase)) continue;
+    const previousPhase = game.phase;
+    const sounds = game.tick();
+    if (sounds?.length) io.to(record.code).emit('pen-sounds', sounds);
+    if (game.phase !== previousPhase) emitState(room);
+    else if (ticks % 4 === 0) emitState(room, io.to(record.code).volatile);
+  }
+  if (rooms.size === 0) {
+    clearInterval(gameLoop);
+    gameLoop = undefined;
   }
 }
 

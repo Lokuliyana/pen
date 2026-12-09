@@ -74,7 +74,7 @@
         <form id="join-form">
           <label for="room-input">Invitation code</label>
           <div class="join-fields">
-            <input id="room-input" maxlength="6" pattern="[A-Fa-f0-9]{6}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="A1B2C3" required>
+            <input id="room-input" maxlength="12" pattern="(?:[A-Fa-f0-9]{6}|[A-Fa-f0-9]{12})" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Room code" required>
             <button class="action" type="submit">Join room <span aria-hidden="true">↗</span></button>
           </div>
         </form>
@@ -111,6 +111,15 @@
             <label><input type="radio" name="target" value="7"><span>7</span></label>
           </div>
         </fieldset>
+        <fieldset id="player-count" class="match-length" hidden>
+          <legend>Players</legend>
+          <div>
+            <label><input type="radio" name="players" value="2" checked><span>2</span></label>
+            <label><input type="radio" name="players" value="3"><span>3</span></label>
+            <label><input type="radio" name="players" value="4"><span>4</span></label>
+          </div>
+        </fieldset>
+        <button class="utility" id="watch" hidden><span>Watch match</span> ↗</button>
         <button class="action primary" id="ready">Lock in <span aria-hidden="true">↗</span></button>
       </div>
       <p id="setup-error" class="notice" role="alert" hidden></p>
@@ -121,8 +130,10 @@
       <div class="arena-shade" aria-hidden="true"></div>
       <div class="match-hud">
         <div class="competitor p1" id="left"><span class="team">P1</span><div><strong></strong><span class="loadout"></span></div><b>0</b></div>
-        <div class="round-label"><span id="round">ROUND 01</span><small id="goal"></small></div>
+        <div class="round-label"><span id="round">ROUND 01</span><small id="goal"></small><small id="view-mode" hidden>SPECTATING</small></div>
         <div class="competitor p2" id="right"><span class="team">P2</span><div><strong></strong><span class="loadout"></span></div><b>0</b></div>
+        <div class="competitor p3" id="third" hidden><span class="team">P3</span><div><strong></strong><span class="loadout"></span></div><b>0</b></div>
+        <div class="competitor p4" id="fourth" hidden><span class="team">P4</span><div><strong></strong><span class="loadout"></span></div><b>0</b></div>
       </div>
       <div class="arena-controls">
         <div class="turn-panel">
@@ -139,14 +150,10 @@
       <div id="lobby" class="arena-overlay" hidden>
         <div class="overlay-card">
           <p class="eyebrow"><span></span> PRIVATE ROOM</p><h2>Waiting for rival</h2>
-          <p>Share this code or send an invite link.</p>
+          <p id="lobby-seats">Share this code or send an invite link.</p>
           <strong class="room-code" id="lobby-code"></strong>
           <button class="action primary" id="copy">Copy invite <span aria-hidden="true">↗</span></button>
         </div>
-      </div>
-      <div id="versus" class="arena-overlay versus" hidden>
-        <div class="versus-line"><strong id="versus-left"></strong><b>VS</b><strong id="versus-right"></strong></div>
-        <p class="eyebrow">DESK DUEL</p>
       </div>
       <div id="result" class="arena-overlay" hidden>
         <div class="overlay-card result-card">

@@ -221,6 +221,9 @@ input:not([type=radio]) { min-height: 48px; font-size: 16px; border-radius: 5px;
   background: transparent;
 }
 .round-label span, .round-label small { font-size: 9px; }
+.game[data-players="3"] .match-hud, .game[data-players="4"] .match-hud {
+  width: auto; grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .arena-controls {
   grid-area: dock;
   position: relative;

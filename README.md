@@ -8,7 +8,9 @@ Install Node.js 20 or newer. Open a terminal in this directory and run `npm inst
 
 ### Vercel only
 
-Import the repository into Vercel with Fluid compute enabled. The included configuration builds the frontend and serves the Socket.IO endpoint on the same domain. Leave `PUBLIC_GAME_SERVER_URL` unset. This works on the Hobby plan. Function connections on Hobby can last up to five minutes, and online rooms are held in memory on the instance that created them. Players routed to different instances cannot join the same room.
+Import the repository into Vercel with Fluid compute enabled. The included configuration builds the frontend and serves the Socket.IO endpoint on the same domain. Leave `PUBLIC_GAME_SERVER_URL` unset. This works on the Hobby plan.
+
+Connect a private Vercel Blob store to the project for durable online rooms. Vercel adds `BLOB_STORE_ID` and authenticates the Function through OIDC. Without a connected store, a room survives only while its original process stays up. Blob uses the Hobby plan's included storage and request allowance.
 
 ### Vercel frontend and Node game server
 
@@ -25,7 +27,7 @@ Run `npm run build` to generate the frontend locally. For a split-origin preview
 You can also use the Node service's own URL for everything. It serves the frontend and multiplayer from the same origin. Keep one instance so all players share the same rooms. To run in Docker, use `docker build -t pen-fight .` and `docker run --rm -p 3000:3000 pen-fight`.
 
 ## Rules
-Pull backward on your own pen to flick. Grab closer to either end to add spin. On a keyboard, use Left and Right to aim, Up and Down to set power, and Space to flick. Knock the other pen off the desk to score. If both fall before the shot settles, neither player scores. Choose first to 3, 5 or 7. Either player can advance a completed round or rematch. The starting player alternates each round.
+Pull backward on your own pen to flick. Grab closer to either end to add spin. On a keyboard, use Left and Right to aim, Up and Down to set power, and Space to flick. Choose 2, 3, or 4 players for Local Versus and online rooms. Each round starts with a scattered pen drop. Players whose pens fall sit out the rest of the round, and the last pen remaining earns a point. If all pens fall, the round is a draw. Choose first to 3, 5, or 7, and the starting player rotates each round. Extra visitors can watch through the online invite link.
 
 ## Sound recordings
 
@@ -34,7 +36,7 @@ Pull backward on your own pen to flick. Grab closer to either end to add spin. O
 - Floor clatter edited from [Pen dropped by Kapoios2026](https://commons.wikimedia.org/wiki/File:Pen_dropped.ogg), CC0.
 
 ## Validation and limitations
-Run `npm test` after installing dependencies. Physics constants are tuned for the game. The collider approximates each pen as a capsule, and clips and tips are decorative. Online rooms reserve each disconnected player's seat for up to two minutes on the same server instance. The original tab can resume after a brief disconnect or reload. Public deployment should add rate limiting, monitoring and load testing.
+Run `npm test` after installing dependencies. Physics constants are tuned for the game. The collider approximates each pen as a capsule, and clips and tips are decorative. With private Blob connected, an invite works for seven days after the last saved room activity or until a player explicitly closes the room. The original tab remembers its seat when it reloads. Players and spectators on different Function instances can see updates a few seconds later. On Hobby, an individual WebSocket connection can last up to five minutes before it reconnects.
 
 ## V2: imported assets and pen profiles
 Four selectable individual GLB models supplied by the user: Jeremy (classic), Jarlan Perez (heavy), Poly by Google f3-XXzf_6Uv (grip), Poly by Google c8-OE_JtLxV (slim). Names are gameplay archetypes, not verified real materials. Original model licenses were not supplied; verify permissions before public distribution. Kenney Furniture Kit 2.0 CC0 license is included in public/assets. Mass controls how easily a pen launches and how strongly it reacts to a hit. Grip controls how quickly a pen stops sliding. Rebound controls how much pens spring apart on contact. Online choices are validated and applied on the server.
