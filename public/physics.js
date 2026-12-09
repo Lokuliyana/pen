@@ -16,13 +16,12 @@ const TABLE_HEIGHT = .11;
 const QUIET_SECONDS = .28;
 const MAX_SHOT_SECONDS = 4.5;
 const HIT_FORCE_THRESHOLD = 8;
-const DROP_FALL_SECONDS = .50;
-const DROP_SCATTER_SECONDS = .58;
-const DROP_SECONDS = DROP_FALL_SECONDS + DROP_SCATTER_SECONDS;
+const MAX_DROP_SECONDS = 2.8;
 // On-desk pens use forgiving horizontal contacts. Falling hulls interact with furniture instead.
 const TABLETOP_PEN = 0x00010001;
 const FALLING_PEN = 0x00020004;
-const FURNITURE = 0x00040002;
+const DROP_PEN = 0x0008000c;
+const FURNITURE = 0x0004000a;
 
 function isSettled(body) {
   if (body.isSleeping()) return true;
@@ -45,11 +44,11 @@ function addDesk(world, layout) {
   return desk;
 }
 
-function startingPens(count, scatter) {
-  if (!scatter && count === 2) {
+function startingPens(count) {
+  if (count === 2) {
     return [{x: -1.45, z: 0, angle: -.28}, {x: 1.45, z: 0, angle: .58}];
   }
-  const slots = count === 2 ? [[-1.5, 0], [1.5, 0]] : count === 3 ?
+  const slots = count === 3 ?
     [[-1.6, -.85], [1.6, -.85], [0, .94]] : [[-1.61, -.92], [1.61, -.92], [-1.61, .92], [1.61, .92]];
   const shift = Math.floor(Math.random() * count);
   return slots.map((_, index) => {
@@ -58,22 +57,25 @@ function startingPens(count, scatter) {
   });
 }
 
-function dropPose(x, y, z, rotation, index, count, elapsed, bundleYaw) {
-  const fall = Math.min(1, elapsed / DROP_FALL_SECONDS);
-  const scatter = Math.min(1, Math.max(0, (elapsed - DROP_FALL_SECONDS) / DROP_SCATTER_SECONDS));
-  const roll = 1 - Math.pow(1 - scatter, 3);
-  const offset = (index - (count - 1) / 2) * .18;
-  const startX = Math.sin(bundleYaw) * offset;
-  const startZ = Math.cos(bundleYaw) * offset;
-  const bounce = .22 * Math.sin(scatter * Math.PI * 2) * (1 - scatter) ** 2;
-  const height = 1.25 * (1 - fall * fall) + Math.max(0, bounce);
-  const finalYaw = 2 * Math.atan2(rotation.y, rotation.w);
-  const turn = Math.atan2(Math.sin(finalYaw - bundleYaw), Math.cos(finalYaw - bundleYaw));
-  const yaw = (bundleYaw + turn * roll) / 2;
-  return {
-    p: {x: startX + (x - startX) * roll, y: y + height, z: startZ + (z - startZ) * roll},
-    q: {x: 0, y: Math.sin(yaw), z: 0, w: Math.cos(yaw)},
-  };
+function dropRelease(types) {
+  const heading = Math.random() * 2 * Math.PI;
+  return types.map((type, index) => {
+    const angle = heading + index * 2 * Math.PI / types.length;
+    const x = Math.cos(angle);
+    const z = Math.sin(angle);
+    const spec = profiles[type];
+    const halfLength = spec.length / 2;
+    const tilt = .13 + .10 * Math.random();
+    const lean = angle + (Math.random() - .5) * .70;
+    const radius = halfLength * tilt + .02 + spec.radius * .35;
+    // Rotate the long axis toward the desk, with the upper ends leaning away from the bundle.
+    const axisX = -Math.cos(lean) * tilt;
+    const scale = 1 / Math.sqrt(2 * (1 + axisX));
+    return {
+      p: {x: x * radius, y: 1.69 + halfLength + index * .024, z: z * radius},
+      q: {x: 0, y: Math.sin(lean) * tilt * scale, z: -Math.sqrt(1 - tilt * tilt) * scale, w: (1 + axisX) * scale},
+    };
+  });
 }
 
 export class Match {
@@ -87,7 +89,7 @@ export class Match {
     this.reset();
   }
 
-  reset() {
+  reset(release = this.scatter ? dropRelease(this.types) : null) {
     this.world?.free();
     this.world = new R.World({x: 0, y: -9.81, z: 0});
     this.world.timestep = DT;
@@ -97,19 +99,24 @@ export class Match {
     this.floor = this.world.createCollider(R.ColliderDesc.cuboid(30, .1, 30)
       .setTranslation(0, FLOOR_Y - .1, 0)
       .setFriction(.62).setCollisionGroups(FURNITURE));
-    this.pens = startingPens(this.types.length, this.scatter).map(({x, z, angle}, index) => {
-      const spec = profiles[this.types[index]];
+    const dropping = Boolean(release);
+    const starts = dropping ? null : startingPens(this.types.length);
+    this.pens = this.types.map((type, index) => {
+      const {x, z, angle} = starts?.[index] ?? {x: 0, z: 0, angle: 0};
+      const position = release?.[index].p ?? {x, y: TABLE_HEIGHT, z};
+      const rotation = release?.[index].q ?? {x: 0, y: Math.sin(angle / 2), z: 0, w: Math.cos(angle / 2)};
+      const spec = profiles[type];
       // Give every pen a slightly wider contact surface on the same plane.
       const contactRadius = .11 + spec.radius * .3;
       const body = this.world.createRigidBody(
         R.RigidBodyDesc.dynamic()
-          .setTranslation(x, TABLE_HEIGHT, z)
-          .setRotation({x: 0, y: Math.sin(angle / 2), z: 0, w: Math.cos(angle / 2)})
-          .enabledTranslations(true, false, true)
-          .enabledRotations(false, true, false)
-          .setGravityScale(0)
-          .setLinearDamping(.66 + spec.damping)
-          .setAngularDamping(.9 + spec.spin)
+          .setTranslation(position.x, position.y, position.z)
+          .setRotation(rotation)
+          .enabledTranslations(true, dropping, true)
+          .enabledRotations(dropping, true, dropping)
+          .setGravityScale(dropping ? 1 : 0)
+          .setLinearDamping(dropping ? .9 : .66 + spec.damping)
+          .setAngularDamping(dropping ? 1.15 : .9 + spec.spin)
           .setCcdEnabled(true)
       );
       this.world.createCollider(
@@ -117,13 +124,13 @@ export class Match {
           .setRotation({x: 0, y: 0, z: Math.SQRT1_2, w: Math.SQRT1_2})
           .setMass(spec.mass)
           .setFriction(.15)
-          .setCollisionGroups(TABLETOP_PEN)
+          .setCollisionGroups(dropping ? 0 : TABLETOP_PEN)
           .setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS)
           .setContactForceEventThreshold(HIT_FORCE_THRESHOLD)
           .setRestitution(spec.bounce + .16),
         body
       );
-      const {vertices} = penHulls[this.types[index]];
+      const {vertices} = penHulls[type];
       const fallbackRadius = spec.radius + HULL_PADDING;
       const hull = vertices
         ? R.ColliderDesc.roundConvexHull(vertices, HULL_PADDING)
@@ -131,9 +138,9 @@ export class Match {
           .setRotation({x: 0, y: 0, z: Math.SQRT1_2, w: Math.SQRT1_2});
       this.world.createCollider(
         hull.setDensity(0)
-          .setCollisionGroups(0)
+          .setCollisionGroups(dropping ? DROP_PEN : 0)
           .setFriction(spec.friction)
-          .setRestitution(spec.bounce * .45)
+          .setRestitution(dropping ? .25 : spec.bounce * .45)
           .setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS)
           .setContactForceEventThreshold(1),
         body
@@ -141,7 +148,7 @@ export class Match {
       return body;
     });
     this.turn = (this.round - 1) % this.types.length;
-    this.phase = this.scatter ? 'drop' : 'aim';
+    this.phase = dropping ? 'drop' : 'aim';
     this.dropElapsed = 0;
     this.elapsed = 0;
     this.quiet = 0;
@@ -151,7 +158,9 @@ export class Match {
     this.lastHit = -Infinity;
     this.botDue = 0;
     this.result = '';
-    this.stopPens();
+    this.release = release;
+    this.dropLanding = null;
+    if (!dropping) this.stopPens();
   }
 
   stopPens() {
@@ -183,13 +192,21 @@ export class Match {
     const inset = (value, edge) => Math.max(-edge + .002, Math.min(value, edge - .002));
     body.setTranslation({x: inset(x, WIDTH / 2), y: TABLE_HEIGHT, z: inset(z, DEPTH / 2)}, false);
     body.setRotation({x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2)}, false);
+    this.useTabletopMotion(body, index);
+    this.offDesk[index] = false;
+    this.nearbyContact[index] = null;
+  }
+
+  useTabletopMotion(body, index) {
+    const spec = profiles[this.types[index]];
+    body.setLinearDamping(.66 + spec.damping);
+    body.setAngularDamping(.9 + spec.spin);
     body.setGravityScale(0, false);
     body.setEnabledTranslations(true, false, true, false);
     body.setEnabledRotations(false, true, false, false);
     body.collider(1).setCollisionGroups(0);
+    body.collider(1).setRestitution(spec.bounce * .45);
     body.collider(0).setCollisionGroups(TABLETOP_PEN);
-    this.offDesk[index] = false;
-    this.nearbyContact[index] = null;
   }
 
   canShoot(player, data) {
@@ -250,40 +267,78 @@ export class Match {
       const body = this.pens[index];
       body.setTranslation({x: p.x, y: fallen[index] ? p.y : TABLE_HEIGHT, z: p.z}, false);
       body.setRotation(q, false);
+      if (this.release) this.useTabletopMotion(body, index);
       if (fallen[index]) {
         body.collider(0).setCollisionGroups(0);
         body.collider(1).setCollisionGroups(0);
         this.fallen[index] = this.offDesk[index] = true;
       }
     }
+    this.release = null;
+    this.dropLanding = null;
+    this.stopPens();
   }
 
   checkpoint() {
     const state = this.state();
-    if (state.phase === 'drop') {
-      state.pens = this.pens.map((body, index) => {
-        const {x, z} = body.translation();
-        return {p: {x, y: penHulls[this.types[index]].height, z}, q: body.rotation()};
-      });
-    }
+    // The server replays from the saved release when reopening a room.
+    if (state.phase === 'drop') state.release = this.release;
     return state;
   }
 
   restore(checkpoint) {
-    this.restoreAim(checkpoint);
-    this.phase = checkpoint.phase;
+    if (checkpoint.phase === 'drop' && checkpoint.release) {
+      this.reset(checkpoint.release);
+      this.turn = checkpoint.turn;
+      this.dropLanding = checkpoint.landing;
+    } else {
+      this.restoreAim(checkpoint);
+      if (checkpoint.phase !== 'drop') this.phase = checkpoint.phase;
+    }
     this.round = checkpoint.round;
     this.score = checkpoint.score.slice();
     this.result = checkpoint.result;
   }
 
+  tickDrop() {
+    this.world.step(this.contactEvents);
+    this.dropElapsed += DT;
+    const sounds = [];
+    this.contactEvents.drainContactForceEvents(event => {
+      const force = event.totalForceMagnitude();
+      if (force < 3 || this.dropElapsed - this.lastHit < .075) return;
+      const first = event.collider1();
+      const second = event.collider2();
+      const pen = this.pens.find(body => {
+        const handle = body.collider(1).handle;
+        return handle === first || handle === second;
+      });
+      if (!pen) return;
+      sounds.push({kind: 'hit', x: pen.translation().x, strength: Math.min(1, force / 45)});
+      this.lastHit = this.dropElapsed;
+    });
+    const settled = this.pens.every(body => {
+      const v = body.linvel();
+      const w = body.angvel();
+      return body.translation().y < .20 && Math.hypot(v.x, v.y, v.z) < .16 && Math.hypot(w.x, w.y, w.z) < .7;
+    });
+    this.quiet = settled ? this.quiet + DT : 0;
+    if (this.quiet >= .14 || this.dropElapsed >= MAX_DROP_SECONDS) {
+      if (this.dropLanding) {
+        this.restoreAim({pens: this.dropLanding, turn: this.turn});
+      } else {
+        this.pens.forEach((body, index) => this.restoreTabletop(body, index));
+        this.stopPens();
+        this.release = null;
+        this.phase = 'aim';
+      }
+    }
+    return sounds;
+  }
+
   tick() {
     if (this.phase === 'drop') {
-      const falling = this.dropElapsed < DROP_FALL_SECONDS;
-      this.dropElapsed += DT;
-      if (this.dropElapsed >= DROP_SECONDS) this.phase = 'aim';
-      if (falling && this.dropElapsed >= DROP_FALL_SECONDS) return [{kind: 'hit', x: 0, strength: .65}];
-      return;
+      return this.tickDrop();
     }
     if (this.phase !== 'moving') return;
     this.world.step(this.contactEvents);
@@ -386,18 +441,12 @@ export class Match {
   }
 
   state() {
-    const firstRotation = this.phase === 'drop' ? this.pens[0].rotation() : null;
-    const bundleYaw = firstRotation ? 2 * Math.atan2(firstRotation.y, firstRotation.w) : 0;
     return {
       types: this.types.slice(),
       pens: this.pens.map((body, index) => {
         const {x, y, z} = body.translation();
-        const visibleY = this.offDesk[index] ? y : y - TABLE_HEIGHT + penHulls[this.types[index]].height;
-        const rotation = body.rotation();
-        if (this.phase === 'drop') {
-          return dropPose(x, visibleY, z, rotation, index, this.pens.length, this.dropElapsed, bundleYaw);
-        }
-        return {p: {x, y: visibleY, z}, q: rotation};
+        const visibleY = this.phase === 'drop' || this.offDesk[index] ? y : y - TABLE_HEIGHT + penHulls[this.types[index]].height;
+        return {p: {x, y: visibleY, z}, q: body.rotation()};
       }),
       fallen: this.fallen.slice(),
       score: this.score.slice(),

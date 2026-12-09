@@ -108,7 +108,8 @@ export function createCameraRig(camera, portraitWall) {
     frame,
     track(state, perspectivePlayer) {
       player = perspectivePlayer ?? state.turn;
-      if (state.ready && (state.phase === 'aim' || state.phase === 'drop' || !pens)) {
+      if (state.phase === 'drop') pens = undefined;
+      else if (state.ready && (state.phase === 'aim' || !pens)) {
         pens = state.pens.map(pen => pen.p);
       }
     },

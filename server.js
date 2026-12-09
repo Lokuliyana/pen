@@ -71,9 +71,18 @@ function matchFrom(checkpoint) {
 
 function newCheckpoint(target, types) {
   const game = new Match(target, types, {scatter: true});
-  const checkpoint = game.checkpoint();
-  game.dispose();
-  return checkpoint;
+  return openingCheckpoint(game);
+}
+
+function openingCheckpoint(game) {
+  try {
+    const checkpoint = game.checkpoint();
+    // Use one simulated landing for all instances that replay this round.
+    while (game.phase === 'drop') game.tick();
+    return {...checkpoint, landing: game.state().pens};
+  } finally {
+    game.dispose();
+  }
 }
 
 function restoreRoom(record, etag, previous) {
@@ -316,8 +325,7 @@ async function advanceRound(room) {
   const {record, game} = room;
   const nextGame = matchFrom(game.checkpoint());
   nextGame.next();
-  const checkpoint = nextGame.checkpoint();
-  nextGame.dispose();
+  const checkpoint = openingCheckpoint(nextGame);
   emitState(await commit(room, {checkpoint, action: record.action + 1, playAt: Date.now() + 150, flick: null}));
 }
 
