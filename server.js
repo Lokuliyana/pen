@@ -88,7 +88,9 @@ function restoreRoom(record, etag, previous) {
     Date.now() - record.playAt < MATCH_REFRESH_INTERVAL + 1200);
   if (!sameAction && record.playAt) {
     if (record.flick) game.shot(record.flick.turn, record.flick);
-    const steps = playbackOnly ? 0 : Math.min(Math.floor(Math.max(0, Date.now() - record.playAt) / (DT * 1000)), 1200);
+    const age = Date.now() - record.playAt;
+    const animateDrop = previous && game.phase === 'drop' && age < REFRESH_INTERVAL + 1200;
+    const steps = playbackOnly || animateDrop ? 0 : Math.min(Math.floor(Math.max(0, age) / (DT * 1000)), 1200);
     for (let step = 0; step < steps && ['drop', 'moving'].includes(game.phase); step++) game.tick();
   }
   const room = {record, etag, game, playbackOnly, nextRefresh: Date.now() + refreshInterval(record), idleSince: 0};

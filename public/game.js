@@ -22,6 +22,7 @@ const roster = {
 const types = Object.keys(roster);
 const names = ['', '', '', ''];
 const chosen = ['classic', 'slim', 'grip', 'heavy'];
+const teamInk = ['var(--blue)', 'var(--red)', '#35674d', '#78528b'];
 const gameModes = {solo: 'Solo versus CPU', local: 'Local versus', create: 'Host private room', join: 'Join private room'};
 let currentScreen = 'title';
 let mode = 'solo';
@@ -319,7 +320,7 @@ function setPower(value) {
   meter.value = power;
   get('power-text').value = Math.round(power * 100) + '%';
   const panel = meter.closest('.power');
-  panel.style.setProperty('--player-ink', state?.turn === 1 ? 'var(--red)' : 'var(--blue)');
+  panel.style.setProperty('--player-ink', teamInk[state?.turn] ?? teamInk[0]);
   panel.dataset.maxed = String(power === 1);
 }
 
@@ -461,7 +462,7 @@ function showResult(next, previous) {
   get('result-description').textContent = done ? winnerName + ' takes the duel.' :
     winnerName ? 'First to ' + next.target + ' wins.' : 'All pens fell. No point awarded.';
   get('result-score').textContent = next.score.join('  /  ');
-  get('result').style.setProperty('--winner', winner === 1 ? 'var(--red)' : 'var(--blue)');
+  get('result').style.setProperty('--winner', teamInk[winner] ?? teamInk[0]);
   get('next').firstChild.textContent = done ? 'Rematch ' : 'Next round ';
   get('next').hidden = Boolean(session.spectator);
   get('next').disabled = false;
@@ -490,7 +491,7 @@ function refreshHud(next) {
   get('round').textContent = 'ROUND ' + String(next.round).padStart(2, '0');
   get('goal').textContent = 'FIRST TO ' + next.target;
   const status = get('status');
-  status.style.setProperty('--turn-color', ['var(--blue)', 'var(--red)', '#35674d', '#78528b'][next.turn]);
+  status.style.setProperty('--turn-color', teamInk[next.turn]);
   let label = 'Pens in motion';
   let hint = 'Watch the desk edge.';
   if (!next.ready) {

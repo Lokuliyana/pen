@@ -213,16 +213,12 @@ input:not([type=radio]) {
   background: #4d392963; backdrop-filter: blur(7px); text-align: center; pointer-events: none;
 }
 .overlay-card { width: min(460px,100%); pointer-events: auto; background: var(--paper-lines), #fffaed; border: 1px solid #bbaa8b; border-top: 3px solid var(--winner,var(--blue)); padding: clamp(20px,4vw,40px); box-shadow: 0 22px 60px #56381445; }
-.overlay-card .eyebrow, .versus .eyebrow { justify-content: center; color: var(--winner,var(--blue)); }
+.overlay-card .eyebrow { justify-content: center; color: var(--winner,var(--blue)); }
 .overlay-card h2 { margin: 12px 0; font-size: clamp(2.5rem, 6vw, 4.1rem); overflow-wrap: anywhere; }
 .overlay-card .action { width: 100%; margin-top: 20px; }
 .overlay-card .utility { margin-top: 8px; }
 .room-code, .final-score { display: block; color: var(--winner,var(--blue)); font: 900 clamp(1.8rem,4vw,3rem) var(--mono); letter-spacing: .14em; margin: 12px 0 0; }
-.versus { align-content: center; gap: 18px; }
-.versus-line { display: flex; align-items: center; justify-content: center; gap: clamp(12px,4vw,50px); font: 900 clamp(1.75rem,7vw,6rem)/1 var(--display); text-transform: uppercase; padding: clamp(15px,3vw,34px); margin-inline: auto; background: var(--paper-lines), #fff6e5; border: 1px solid var(--line); box-shadow: 5px 6px #694b3250; max-width: 100%; }
-.versus-line strong { color: var(--blue); overflow-wrap: anywhere; }
-.versus-line strong:last-child { color: var(--red); }
-.versus-line b { flex: 0 0 auto; color: var(--ink); font-size: .6em; transform: skew(-11deg); }
+.room-code { font-size: clamp(1.25rem,4.5vw,2.1rem); }
 .notification { position: fixed; z-index: 7; left: 50%; bottom: 15px; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 12px 16px; color: var(--ink); background: #fff2d7; border: 1px solid #a08d70; font-size: .85rem; }
 dialog { width: min(540px,calc(100% - 28px)); max-height: calc(100svh - 28px); padding: 0; color: var(--ink); border: 1px solid var(--line); border-top: 3px solid var(--blue); background: var(--paper-lines), #fffaed; }
 dialog::backdrop { background: #3a34278a; backdrop-filter: blur(6px); }

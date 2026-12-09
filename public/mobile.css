@@ -276,8 +276,6 @@ input:not([type=radio]) { min-height: 48px; font-size: 16px; border-radius: 5px;
 .overlay-card h2 { margin: 8px 0; }
 .overlay-card .action { margin-top: 14px; }
 .overlay-card .utility { min-height: 44px; }
-.versus { place-items: center; padding: 10px var(--phone-right) 10px var(--phone-left); }
-.versus-line { border-radius: 6px; }
 .notification { bottom: var(--phone-bottom); }
 dialog {
   margin: auto auto 0;
