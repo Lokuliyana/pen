@@ -75,25 +75,23 @@ function newCheckpoint(target, types) {
   return checkpoint;
 }
 
-function restoreRoom(record, etag, previous) {
+function restoreRoom(record, etag, previous, replayRecent = false) {
   if (record.closed || Date.now() - record.savedAt > ROOM_LIFETIME) {
     if (previous) removeRoom(previous, 'This room has closed.');
     return;
   }
-  const hasLocalPlayer = record.seats.some(seat => io.sockets.sockets.has(seat.id));
-  const sameAction = previous?.record.action === record.action && !(previous.playbackOnly && hasLocalPlayer);
+  const sameAction = previous?.record.action === record.action;
   if (previous && !sameAction) previous.game.dispose();
   const game = sameAction ? previous.game : matchFrom(record.checkpoint);
-  const playbackOnly = sameAction ? previous.playbackOnly : Boolean(previous && record.flick && !hasLocalPlayer &&
-    Date.now() - record.playAt < MATCH_REFRESH_INTERVAL + 1200);
   if (!sameAction && record.playAt) {
     if (record.flick) game.shot(record.flick.turn, record.flick);
     const age = Date.now() - record.playAt;
     const animateDrop = previous && game.phase === 'drop' && age < REFRESH_INTERVAL + 1200;
-    const steps = playbackOnly || animateDrop ? 0 : Math.min(Math.floor(Math.max(0, age) / (DT * 1000)), 1200);
+    const animateRemoteShot = previous && replayRecent && record.flick && age < MATCH_REFRESH_INTERVAL + 1500;
+    const steps = animateRemoteShot || animateDrop ? 0 : Math.min(Math.floor(Math.max(0, age) / (DT * 1000)), 1200);
     for (let step = 0; step < steps && ['drop', 'moving'].includes(game.phase); step++) game.tick();
   }
-  const room = {record, etag, game, playbackOnly, nextRefresh: Date.now() + refreshInterval(record), idleSince: 0};
+  const room = {record, etag, game, nextRefresh: Date.now() + refreshInterval(record), idleSince: 0};
   rooms.set(record.code, room);
   gameLoop ??= setInterval(tickRooms, 1000 / 120);
   return room;
@@ -127,7 +125,7 @@ async function findRoom(code, refresh = false) {
     removeRoom(previous, 'This room has expired.');
     return;
   }
-  return restoreRoom(result.record, result.etag, previous);
+  return restoreRoom(result.record, result.etag, previous, true);
 }
 
 function enqueue(code, operation) {
