@@ -40,3 +40,19 @@ test('restoring a checkpoint keeps eliminated pens out and skips their turn', t 
   assert.deepEqual(result.fallen, [false, true, false, false]);
   assert.deepEqual(result.score, [0, 0, 0, 2]);
 });
+
+test('the shooter scores per rival knocked off and all pens return', t => {
+  const match = new Match(5, pens, {scatter: true});
+  t.after(() => match.dispose());
+  for (let step = 0; step < 1 / DT; step++) match.tick();
+  assert.ok(match.shot(0, {dx: .05, dz: 0, offset: 0}));
+  match.pens[0].setTranslation({x: -6, y: -1, z: 4}, true);
+  match.pens[1].setTranslation({x: 6, y: -1, z: 4}, true);
+  match.pens[3].setTranslation({x: 8, y: -1, z: 4}, true);
+  for (let step = 0; step < 3 / DT && match.phase === 'moving'; step++) match.tick();
+  assert.equal(match.phase, 'round');
+  assert.deepEqual(match.state().score, [2, 0, 0, 0]);
+  assert.ok(match.next());
+  assert.equal(match.phase, 'drop');
+  assert.deepEqual(match.state().fallen, [false, false, false, false]);
+});

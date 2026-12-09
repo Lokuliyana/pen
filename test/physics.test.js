@@ -3,16 +3,16 @@ import R from '@dimforge/rapier3d-compat/rapier.es.js';
 import {FLOOR_Y, DESK_WIDTH} from '../public/arena-config.js';
 import {penHulls} from '../pen-hulls.js';
 test('turn validation and shot lifecycle',()=>{let m=new Match(3);try{assert.equal(m.shot(1,{dx:1,dz:0,offset:0}),false);assert.equal(m.shot(0,{dx:NaN,dz:0,offset:0}),false);assert.equal(m.shot(0,{dx:.1,dz:0,offset:0}),true);assert.equal(m.shot(0,{dx:1,dz:0,offset:0}),false);for(let i=0;i<1900;i++)m.tick();assert.equal(m.phase,'aim');assert.equal(m.turn,1);}finally{m.dispose()}});
-test('fall awards opponent point',()=>{let m=new Match(3);try{m.phase='moving';m.pens[0].setTranslation({x:5,y:-1,z:0},true);for(let i=0;i<1900;i++)m.tick();assert.equal(m.score[1],1);assert.equal(m.phase,'round');assert.equal(m.next(),true);assert.equal(m.round,2);}finally{m.dispose()}});
+test('a rival fall awards the shooter a point',()=>{let m=new Match(3);try{m.phase='moving';m.pens[1].setTranslation({x:5,y:-1,z:0},true);for(let i=0;i<1900;i++)m.tick();assert.equal(m.score[0],1);assert.equal(m.phase,'round');assert.equal(m.next(),true);assert.equal(m.round,2);}finally{m.dispose()}});
 test('different pens have different masses and respond differently to equal impulse',()=>{let a=new Match(3,['heavy','slim']),b=new Match(3,['slim','heavy']);try{assert.ok(a.pens[0].mass()>b.pens[0].mass());a.shot(0,{dx:.2,dz:0,offset:0});b.shot(0,{dx:.2,dz:0,offset:0});assert.ok(b.pens[0].linvel().x>a.pens[0].linvel().x);}finally{a.dispose();b.dispose()}});
 
-test('a pen falling off the desk scores promptly when its rival stays put', () => {
+test('a self-fall ends the round without awarding a point', () => {
   const match = new Match(3, ['classic', 'slim']);
   try {
     assert.equal(match.shot(0, {dx: 0, dz: 1.5, offset: 0}), true);
     for (let tick = 0; tick < 240 && match.phase === 'moving'; tick++) match.tick();
     assert.equal(match.phase, 'round');
-    assert.deepEqual(match.score, [0, 1]);
+    assert.deepEqual(match.score, [0, 0]);
   } finally {
     match.dispose();
   }
@@ -87,14 +87,14 @@ test('each pen pivots on the desk edge without its model clipping through', () =
       }
       assert.ok(pivoted, type + ' skipped the desk edge');
       assert.ok(floorImpact);
-      assert.deepEqual(match.score, [0, 1]);
+      assert.deepEqual(match.score, [0, 0]);
     } finally {
       match.dispose();
     }
   }
 });
 
-test('a pen can land on a neighboring desk and still score a knockout', () => {
+test('a pen that lands on a neighboring desk is still out for the round', () => {
   const match = new Match(3, ['classic', 'slim']);
   try {
     const pen = match.pens[0];
@@ -115,7 +115,7 @@ test('a pen can land on a neighboring desk and still score a knockout', () => {
       if (contact) assert.ok(contact.distance >= -.001);
     }
     assert.equal(match.phase, 'round');
-    assert.deepEqual(match.score, [0, 1]);
+    assert.deepEqual(match.score, [0, 0]);
     assert.ok(pen.translation().y > -.40);
     assert.deepEqual(sounds, ['hit']);
   } finally {

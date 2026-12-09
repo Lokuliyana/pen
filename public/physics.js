@@ -57,10 +57,11 @@ function startingPens(count, scatter) {
 }
 
 export class Match {
-  constructor(target = 5, types = ['classic', 'slim'], {scatter = false} = {}) {
+  constructor(target = 5, types = ['classic', 'slim'], {scatter = false, legacyScoring = false} = {}) {
     this.types = types.map(validPen);
     this.target = target;
     this.scatter = scatter;
+    this.legacyScoring = legacyScoring;
     this.score = this.types.map(() => 0);
     this.round = 1;
     this.contactEvents = new R.EventQueue(true);
@@ -126,11 +127,14 @@ export class Match {
     this.elapsed = 0;
     this.quiet = 0;
     this.fallen = this.types.map(() => false);
+    this.fallenAtShot = this.fallen.slice();
     this.offDesk = this.types.map(() => false);
     this.nearbyContact = this.types.map(() => null);
     this.lastHit = -Infinity;
     this.botDue = 0;
     this.result = '';
+    this.points = 0;
+    this.tabletopByHandle = new Map(this.pens.map(body => [body.collider(0).handle, body]));
     this.stopPens();
   }
 
@@ -198,6 +202,7 @@ export class Match {
       true
     );
     this.phase = 'moving';
+    this.fallenAtShot = this.fallen.slice();
     this.elapsed = 0;
     this.quiet = 0;
     this.lastHit = -Infinity;
@@ -255,6 +260,7 @@ export class Match {
     this.round = checkpoint.round;
     this.score = checkpoint.score.slice();
     this.result = checkpoint.result;
+    this.points = checkpoint.points ?? 0;
   }
 
   tick() {
@@ -291,11 +297,12 @@ export class Match {
         this.nearbyContact[index] = furniture;
         return;
       }
-      const collision = this.pens.filter(body => [first, second].includes(body.collider(0).handle));
-      if (collision.length !== 2) return;
+      const firstPen = this.tabletopByHandle.get(first);
+      const secondPen = this.tabletopByHandle.get(second);
+      if (!firstPen || !secondPen) return;
       if (this.elapsed - this.lastHit < .09) return;
       this.lastHit = this.elapsed;
-      const x = (collision[0].translation().x + collision[1].translation().x) / 2;
+      const x = (firstPen.translation().x + secondPen.translation().x) / 2;
       sounds.push({kind: 'hit', x, strength: Math.min(1, event.totalForceMagnitude() / 65)});
     });
     this.pens.forEach((body, index) => {
@@ -334,23 +341,48 @@ export class Match {
     const falling = this.offDesk.some((off, index) => off && !this.fallen[index]);
     if (this.quiet < QUIET_SECONDS && (this.elapsed < MAX_SHOT_SECONDS || falling)) return sounds;
     this.stopPens();
+    if (this.legacyScoring) this.finishLegacyShot();
+    else this.finishShot();
+    return sounds;
+  }
 
+  rotateTurn() {
+    do this.turn = (this.turn + 1) % this.pens.length;
+    while (this.fallen[this.turn]);
+    this.phase = 'aim';
+  }
+
+  finishShot() {
+    let knockoffs = 0;
+    for (const [index, fallen] of this.fallen.entries()) {
+      if (!fallen || this.fallenAtShot[index]) continue;
+      knockoffs++;
+      if (index !== this.turn) this.points++;
+    }
+    if (!knockoffs) {
+      this.rotateTurn();
+      return;
+    }
+    this.score[this.turn] += this.points;
+    this.result = this.points ? 'Player ' + (this.turn + 1) + ' scores' : 'No points';
+    this.phase = this.score[this.turn] >= this.target ? 'won' : 'round';
+  }
+
+  finishLegacyShot() {
     const survivors = this.fallen.reduce((count, fallen) => count + Number(!fallen), 0);
     if (survivors > 1) {
-      do this.turn = (this.turn + 1) % this.pens.length;
-      while (this.fallen[this.turn]);
-      this.phase = 'aim';
-      return sounds;
+      this.rotateTurn();
+      return;
     }
     if (survivors === 0) {
       this.result = this.pens.length === 2 ? 'Double fall — draw' : 'All pens fell — draw';
     } else {
       const winner = this.fallen.indexOf(false);
       this.score[winner]++;
+      this.points = 1;
       this.result = 'Player ' + (winner + 1) + ' scores';
     }
     this.phase = this.score.some(score => score >= this.target) ? 'won' : 'round';
-    return sounds;
   }
 
   next() {
@@ -379,6 +411,8 @@ export class Match {
       }),
       fallen: this.fallen.slice(),
       score: this.score.slice(),
+      points: this.points,
+      scoring: this.legacyScoring ? 'survivor' : 'knockoffs',
       turn: this.turn,
       phase: this.phase,
       round: this.round,
