@@ -342,7 +342,6 @@ function clearOnlineFlick() {
 
 function shootOnline(shot) {
   const flick = onlineFlick = {turn: state.turn};
-  const initialState = state;
   const player = session.player;
   socket.timeout(2500).emit('shot', shot, (error, accepted) => {
     if (onlineFlick !== flick || (!error && accepted) || state.phase === 'moving') return;
@@ -351,8 +350,14 @@ function shootOnline(shot) {
     refreshHud(state);
     if (error) notify('The server did not respond. Try the flick again.');
   });
+  showFlickPreview(flick, shot);
+}
+
+function showFlickPreview(flick, shot) {
+  const initialState = state;
+  const player = session.player;
   void browserSimulation?.then(simulation => {
-    if (onlineFlick !== flick || state.phase !== 'aim') return;
+    if (onlineFlick !== flick || state.turn !== flick.turn) return;
     flick.stop = simulation?.previewFlick(initialState, shot, next => {
       arena.update(next, player);
       refreshHud(next);
@@ -462,6 +467,12 @@ function playPenSounds(cues) {
 }
 
 socket.on('state', next => { if (session?.code) receiveState(next); });
+socket.on('flick', shot => {
+  if (!session?.code || !state?.ready || state.phase !== 'aim' ||
+      state.turn !== shot.turn || session.player === shot.turn || onlineFlick) return;
+  const flick = onlineFlick = {turn: shot.turn};
+  showFlickPreview(flick, shot);
+});
 socket.on('pen-sounds', cues => { if (session?.code) playPenSounds(cues); });
 socket.on('ended', message => { if (session?.code) leaveMatch('online', message); });
 socket.on('disconnect', () => {

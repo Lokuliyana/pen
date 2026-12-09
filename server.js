@@ -125,7 +125,10 @@ io.on('connection', socket => {
     const room = rooms.get(socket.data.code);
     const accepted = Boolean(room && isReady(room) &&
       room.game.shot(room.local ? room.game.turn : room.ids.indexOf(socket.id), data));
-    if (accepted) broadcast(room);
+    if (accepted) {
+      socket.to(room.code).emit('flick', {turn: room.game.turn, dx: data.dx, dz: data.dz, offset: data.offset});
+      broadcast(room);
+    }
     if (typeof acknowledge === 'function') acknowledge(accepted);
   });
   socket.on('next', () => {
