@@ -35,9 +35,11 @@ export function createBrowserMatch(data, publish, playSounds) {
   if (data.solo) names[1] = 'Desk Rook';
   let dirty = true;
   let nextRoundTimer;
+  let nextPens = [];
 
   function publishState() {
-    publish({...game.state(), ready: true, solo: data.solo, names});
+    const roundRemainingMs = game.phase === 'round' ? ROUND_RESULT_MS : undefined;
+    publish({...game.state(), ready: true, solo: data.solo, names, roundRemainingMs});
     if (game.phase === 'round') nextRoundTimer = setTimeout(advance, ROUND_RESULT_MS);
   }
 
@@ -54,7 +56,8 @@ export function createBrowserMatch(data, publish, playSounds) {
   });
 
   function advance() {
-    if (!game.next()) return;
+    if (!game.next(nextPens)) return;
+    nextPens = [];
     dirty = true;
     frames.start();
   }
@@ -63,6 +66,9 @@ export function createBrowserMatch(data, publish, playSounds) {
     start: frames.start,
     shot(data) {
       if (game.shot(game.turn, data)) frames.start();
+    },
+    selectPen(player, type) {
+      if (game.phase === 'round' && player < (data.solo ? 1 : names.length)) nextPens[player] = type;
     },
     next() {
       if (game.phase === 'won') advance();

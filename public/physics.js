@@ -435,12 +435,13 @@ export class Match {
     return sounds;
   }
 
-  next() {
+  next(pens = []) {
     if (this.phase === 'round') this.round++;
     else if (this.phase === 'won') {
       this.score = this.types.map(() => 0);
       this.round = 1;
     } else return false;
+    this.types = this.types.map((type, index) => validPen(pens[index] ?? type));
     this.reset();
     return true;
   }

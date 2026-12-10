@@ -227,6 +227,11 @@ input:not([type=radio]) {
 .overlay-card h2 { margin: 12px 0; font-size: clamp(2.5rem, 6vw, 4.1rem); overflow-wrap: anywhere; }
 .overlay-card .action { width: 100%; margin-top: 20px; }
 .overlay-card .utility { margin-top: 8px; }
+.round-pens { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; text-align: left; }
+.round-pens label { display: grid; gap: 4px; color: var(--muted); font: 700 .78rem var(--mono); overflow-wrap: anywhere; }
+.round-pens label:only-child { grid-column: 1 / -1; }
+.round-pens select { width: 100%; min-height: 44px; padding-inline: 9px; border: 1px solid var(--line); color: var(--ink); background: #fff8e9; font: 600 1rem system-ui, sans-serif; }
+#round-countdown { margin: 10px 0 0; font-variant-numeric: tabular-nums; }
 .room-code, .final-score { display: block; color: var(--winner,var(--blue)); font: 900 clamp(1.8rem,4vw,3rem) var(--mono); letter-spacing: .14em; margin: 12px 0 0; }
 .room-code { font-size: clamp(1.25rem,4.5vw,2.1rem); }
 .room-code.code-boxes { display: grid; max-width: 300px; margin-inline: auto; letter-spacing: 0; }

@@ -49,7 +49,7 @@ test('an online shot preview advances the pen without changing the authoritative
   assert.equal(frames.size, 0);
 });
 
-test('a local knockout shows its score before the next round starts automatically', t => {
+test('a local pen swap takes effect when the next round starts automatically', t => {
   const frames = withFrames(t);
   t.mock.timers.enable({apis: ['setTimeout']});
   const states = [];
@@ -67,9 +67,12 @@ test('a local knockout shows its score before the next round starts automaticall
 
   assert.equal(states.at(-1).phase, 'round');
   assert.deepEqual(states.at(-1).score, [0, 1]);
+  local.selectPen(1, 'heavy');
+  assert.deepEqual(states.at(-1).types, ['classic', 'slim']);
   t.mock.timers.tick(ROUND_RESULT_MS - 1);
   assert.equal(states.at(-1).round, 1);
   t.mock.timers.tick(1);
   assert.equal(states.at(-1).round, 2);
   assert.deepEqual(states.at(-1).score, [0, 1]);
+  assert.deepEqual(states.at(-1).types, ['classic', 'heavy']);
 });
