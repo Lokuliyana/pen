@@ -942,33 +942,52 @@ function renderRoomInput() {
   });
 }
 
-roomInput.addEventListener('input', () => {
-  const digits = roomInput.value.replace(/[^0-9]/g, '');
-  if (roomInput.value !== digits) {
-    const position = roomInput.value.slice(0, roomInput.selectionStart).replace(/[^0-9]/g, '').length;
-    roomInput.value = digits;
-    roomInput.setSelectionRange(position, position);
-  }
+function selectRoomCell(index) {
+  const start = Math.min(index, roomInput.value.length);
+  roomInput.setSelectionRange(start, Math.min(start + 1, roomInput.value.length));
   renderRoomInput();
+}
+
+function writeRoomDigits(text) {
+  const start = roomInput.selectionStart;
+  const digits = text.replace(/[^0-9]/g, '').slice(0, 6 - start);
+  if (!digits) return;
+  const end = Math.min(roomInput.value.length, Math.max(roomInput.selectionEnd, start + digits.length));
+  roomInput.setRangeText(digits, start, end, 'end');
+  selectRoomCell(start + digits.length);
+}
+
+roomInput.addEventListener('beforeinput', event => {
+  if (event.isComposing || !event.cancelable || !event.inputType?.startsWith('insert') ||
+      typeof event.data !== 'string') return;
+  event.preventDefault();
+  writeRoomDigits(event.data);
+});
+
+roomInput.addEventListener('input', () => {
+  const digits = roomInput.value.replace(/[^0-9]/g, '').slice(0, 6);
+  const position = roomInput.value.slice(0, roomInput.selectionStart).replace(/[^0-9]/g, '').length;
+  if (roomInput.value !== digits) {
+    roomInput.value = digits;
+  }
+  selectRoomCell(position);
 });
 roomInput.addEventListener('paste', event => {
   const pasted = event.clipboardData.getData('text').trim();
   if (!/^[0-9\s-]+$/.test(pasted)) return;
+  event.preventDefault();
   const digits = pasted.replace(/[^0-9]/g, '');
   if (shortRoomCode.test(digits)) {
-    event.preventDefault();
     roomInput.value = digits;
-    renderRoomInput();
-  }
+    selectRoomCell(6);
+  } else writeRoomDigits(digits);
 });
 for (const event of ['focus', 'select', 'keyup']) roomInput.addEventListener(event, renderRoomInput);
 roomInput.addEventListener('click', event => {
-  if (event.detail === 1 && roomInput.selectionStart === roomInput.selectionEnd) {
+  if (event.detail === 1 || event.pointerType) {
     const box = roomInputBoxes.findIndex(slot => event.clientX < slot.getBoundingClientRect().right);
-    const position = Math.min(box < 0 ? 6 : box, roomInput.value.length);
-    roomInput.setSelectionRange(position, position);
-  }
-  renderRoomInput();
+    selectRoomCell(box < 0 ? 5 : box);
+  } else renderRoomInput();
 });
 get('join-form').onsubmit = event => {
   event.preventDefault();
