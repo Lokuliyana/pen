@@ -441,22 +441,36 @@ export class Match {
 
   landOpeningPens() {
     const {width, depth} = this.arena;
-    const fallback = startingPens(this.types, this.arena);
     this.pens.forEach((body, index) => this.restoreTabletop(body, index));
-    this.world.propagateModifiedBodyPositionsToColliders();
-    const clear = this.pens.every((body, index) => {
-      const collider = body.collider(0);
-      const {x, z} = body.translation();
-      const {y, w} = body.rotation();
-      const {length, radius} = profiles[this.types[index]];
-      if (Math.abs(x) + Math.abs(1 - 2 * y * y) * length / 2 + radius > width / 2 ||
-          Math.abs(z) + Math.abs(2 * w * y) * length / 2 + radius > depth / 2) return false;
-      return this.pens.slice(0, index).every(other => !collider.contactCollider(other.collider(0), .02));
-    });
-    if (!clear) for (const [index, {x, z, angle}] of fallback.entries()) {
-      const body = this.pens[index];
-      body.setTranslation({x, y: TABLE_HEIGHT, z}, false);
-      body.setRotation({x: 0, y: Math.sin(angle / 2), z: 0, w: Math.cos(angle / 2)}, false);
+
+    // Keep the scatter, including overhangs. Flattening can make two touching
+    // models interpenetrate, so separate just those pairs a few millimeters.
+    const inset = (value, size) => Math.max(-size / 2 + .002, Math.min(value, size / 2 - .002));
+    for (let pass = 0; pass < 5; pass++) {
+      let separated = false;
+      this.world.propagateModifiedBodyPositionsToColliders();
+      for (const [index, body] of this.pens.entries()) {
+        for (let other = 0; other < index; other++) {
+          const rival = this.pens[other];
+          const contact = body.collider(0).contactCollider(rival.collider(0), 0);
+          if (!contact || contact.distance > -.009) continue;
+          const from = body.translation();
+          const to = rival.translation();
+          let {x, z} = contact.normal1;
+          if (Math.hypot(x, z) < .5) {
+            x = to.x - from.x;
+            z = to.z - from.z;
+          }
+          const length = Math.hypot(x, z);
+          const move = Math.min(.09, (.006 - contact.distance) / 2);
+          const dx = length > .001 ? x * move / length : move;
+          const dz = length > .001 ? z * move / length : 0;
+          body.setTranslation({x: inset(from.x - dx, width), y: TABLE_HEIGHT, z: inset(from.z - dz, depth)}, false);
+          rival.setTranslation({x: inset(to.x + dx, width), y: TABLE_HEIGHT, z: inset(to.z + dz, depth)}, false);
+          separated = true;
+        }
+      }
+      if (!separated) break;
     }
     this.stopPens();
     this.release = null;

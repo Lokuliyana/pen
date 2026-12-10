@@ -89,6 +89,41 @@ test('a restored room replays the release and uses the saved physical landing', 
   assert.deepEqual(restored.state(), original.state());
 });
 
+test('a valid overhanging pen does not reset the opening scatter to fixed slots', t => {
+  const match = new Match(3, ['classic', 'slim'], {scatter: true, arena: 'small'});
+  t.after(() => match.dispose());
+  const places = [{x: .32, z: -1.1}, {x: 2.55, z: .65}];
+  const q = {x: 0, y: 0, z: 0, w: 1};
+  match.pens.forEach((body, index) => {
+    body.setTranslation({...places[index], y: .12}, false);
+    body.setRotation(q, false);
+  });
+  match.landOpeningPens();
+  assert.equal(match.phase, 'aim');
+  for (const [index, {p}] of match.state().pens.entries()) {
+    assert.ok(Math.hypot(p.x - places[index].x, p.z - places[index].z) < .00001);
+  }
+});
+
+test('landing correction separates an overlapping pair and leaves other pens in place', t => {
+  const match = new Match(3, ['classic', 'classic', 'grip'], {scatter: true});
+  t.after(() => match.dispose());
+  const places = [{x: 0, z: 0}, {x: .02, z: .035}, {x: -2, z: .82}];
+  match.pens.forEach((body, index) => {
+    body.setTranslation({...places[index], y: .11}, false);
+    body.setRotation({x: 0, y: 0, z: 0, w: 1}, false);
+  });
+  const [first, second] = match.pens;
+  match.world.propagateModifiedBodyPositionsToColliders();
+  assert.ok(first.collider(0).contactCollider(second.collider(0), 0).distance < -.05);
+  match.landOpeningPens();
+  match.world.propagateModifiedBodyPositionsToColliders();
+  const contact = first.collider(0).contactCollider(second.collider(0), 0);
+  assert.ok(!contact || contact.distance > -.009);
+  const {x, z} = match.pens[2].translation();
+  assert.ok(Math.hypot(x - places[2].x, z - places[2].z) < .00001);
+});
+
 test('restoring a checkpoint keeps eliminated pens out and skips their turn', t => {
   const before = new Match(3, pens);
   t.after(() => before.dispose());

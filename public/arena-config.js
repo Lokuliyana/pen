@@ -18,13 +18,13 @@ export const arenas = {
 export const surfaces = {
   classic: {name: 'School wood', friction: .65, roughness: .74, colors: ['#c79056', '#d7a365', '#bd824c'], finish: 'wood', scratches: 59, tip: 'Balanced for direct shots and sweeps.'},
   scratched: {name: 'Scratched wood', friction: .75, roughness: .81, colors: ['#b48761', '#cb9d70', '#a47a54'], finish: 'wood', scratches: 155, tip: 'Take shorter pulls near the edge.'},
-  polished: {name: 'Polished wood', friction: .40, roughness: .36, colors: ['#bc8754', '#dfb681', '#bc8552'], finish: 'wood', scratches: 20, tip: 'Use glancing hits to set up sweeps.'},
-  dark: {name: 'Dark wood', friction: .58, roughness: .68, colors: ['#75513e', '#916744', '#684734'], finish: 'wood', scratches: 35, tip: 'Leave some room for follow-through.'},
-  laminate: {name: 'Green laminate', friction: .48, roughness: .51, colors: ['#557c67', '#6f9377', '#4f745e'], finish: 'speckle', scratches: 45, tip: 'Plan for longer repositioning shots.'},
-  plastic: {name: 'Smooth plastic', friction: .36, roughness: .46, colors: ['#5f8193', '#7f9fad', '#608596'], finish: 'plain', scratches: 12, tip: 'Feather the power to stay on the desk.'},
+  polished: {name: 'Polished wood', friction: .40, roughness: .36, colors: ['#d5ad78', '#f1d3a2', '#c9a374'], finish: 'wood', scratches: 20, tip: 'Use glancing hits to set up sweeps.'},
+  dark: {name: 'Dark wood', friction: .58, roughness: .68, colors: ['#553628', '#76503a', '#35251e'], finish: 'wood', scratches: 35, tip: 'Leave some room for follow-through.'},
+  laminate: {name: 'Green laminate', friction: .48, roughness: .51, colors: ['#226452', '#40866f', '#1d584f'], finish: 'speckle', scratches: 45, tip: 'Plan for longer repositioning shots.'},
+  plastic: {name: 'Smooth plastic', friction: .36, roughness: .46, colors: ['#c7c5bd', '#eeede6', '#a8aca8'], finish: 'plain', scratches: 12, tip: 'Feather the power to stay on the desk.'},
   rough: {name: 'Rough wood', friction: .87, roughness: .91, colors: ['#9d6d46', '#bb8a56', '#916239'], finish: 'wood', scratches: 95, tip: 'Use close-range precision.'},
   rubber: {name: 'Rubber coated', friction: 1, roughness: .96, colors: ['#4c5055', '#61676a', '#42494d'], finish: 'speckle', scratches: 8, tip: 'Close the gap before attacking.'},
-  backbench: {name: 'Backbench desk', friction: .69, roughness: .78, colors: ['#b59361', '#d1ae78', '#ae8a59'], finish: 'wood', scratches: 110, tip: 'Use measured power to hold position.'},
+  backbench: {name: 'Backbench desk', friction: .69, roughness: .78, colors: ['#a96831', '#d39a52', '#965c2d'], finish: 'wood', scratches: 210, tip: 'Use measured power to hold position.'},
 };
 
 export function matchConfig(data) {

@@ -104,21 +104,24 @@
         </div>
       </div>
       <div id="pen-roster" class="roster" role="group" aria-label="Available pens"></div>
-      <section id="desk-setup" class="desk-setup" aria-labelledby="desk-summary" hidden>
-        <h3 id="desk-summary"></h3>
-        <div class="desk-options">
-          <div class="desk-preview" aria-hidden="true"><span id="desk-shape"></span></div>
-          <div>
-            <label for="arena-preset">Arena</label>
-            <select id="arena-preset"></select>
-            <p id="arena-description"></p>
-          </div>
-          <div>
-            <label for="table-surface">Surface</label>
-            <select id="table-surface"></select>
+      <section id="desk-setup" class="desk-setup" aria-label="Table setup" hidden>
+        <div class="desk-showcase">
+          <div class="desk-preview" id="desk-preview" aria-hidden="true"><div id="desk-shape"></div></div>
+          <div class="desk-details">
+            <p class="eyebrow" id="desk-grip"></p>
+            <h3 id="desk-summary"></h3>
             <p id="surface-description"></p>
           </div>
         </div>
+        <fieldset class="desk-choices">
+          <legend>Tabletop finish</legend>
+          <div class="surface-roster" id="table-surface"></div>
+        </fieldset>
+        <fieldset class="desk-choices">
+          <legend>Arena shape</legend>
+          <div class="arena-roster" id="arena-preset"></div>
+          <p id="arena-description"></p>
+        </fieldset>
       </section>
       <p id="room-settings" class="room-settings" role="status" hidden></p>
       <div class="garage-controls">
@@ -149,7 +152,7 @@
     </section>
 
     <section id="game" class="screen game" aria-label="Desk arena" hidden>
-      <div id="arena"></div>
+      <div id="arena"><button type="button" class="utility" id="cancel-drag" hidden>Cancel aim</button></div>
       <div class="arena-shade" aria-hidden="true"></div>
       <div class="match-hud">
         <div class="competitor p1" id="left"><span class="team">P1</span><div><span class="player-name-line"><strong></strong><span id="turn-clock" role="progressbar" aria-label="Turn time remaining" hidden></span></span><span class="loadout"></span></div><b>0</b></div>
@@ -165,7 +168,7 @@
         </div>
         <div class="power"><label for="power"><span>Flick power <output id="spin-hint" hidden></output></span><output id="power-text">0%</output></label><progress id="power" max="1" value="0"></progress></div>
         <div class="match-actions">
-          <button class="utility" id="camera" aria-haspopup="dialog" aria-controls="camera-views" aria-expanded="false"><span id="camera-label">Table view</span> <span aria-hidden="true">▾</span></button>
+          <button class="utility" id="camera" aria-haspopup="dialog" aria-controls="camera-views" aria-expanded="false"><span id="camera-label">Player POV</span> <span aria-hidden="true">▾</span></button>
           <button class="utility" id="exit">Leave</button>
         </div>
       </div>
@@ -199,13 +202,13 @@
         <form method="dialog"><button class="utility close" aria-label="Close camera views">×</button></form>
         <h2 id="camera-heading">Camera</h2>
         <div class="camera-choices" role="group" aria-label="Camera angles">
-          <button class="camera-choice" type="button" data-camera-view="table" aria-pressed="true">Table view</button>
-          <button class="camera-choice" type="button" data-camera-view="pov" aria-pressed="false">Player POV</button>
+          <button class="camera-choice" type="button" data-camera-view="pov" aria-pressed="true">Player POV</button>
+          <button class="camera-choice" type="button" data-camera-view="table" aria-pressed="false">Table view</button>
           <button class="camera-choice" type="button" data-camera-view="top" aria-pressed="false">Top view</button>
           <button class="camera-choice" type="button" data-camera-view="close" aria-pressed="false">Close view</button>
           <button class="camera-choice" type="button" data-camera-view="wide" aria-pressed="false">Wide view</button>
         </div>
-        <p id="camera-hint" class="camera-hint" hidden>Player POV switches sides after each turn.</p>
+        <button class="utility camera-fullscreen" id="camera-side" hidden>Switch POV seat</button>
         <button class="utility camera-fullscreen" id="fullscreen" hidden>Full screen</button>
       </div>
     </dialog>
@@ -214,7 +217,7 @@
         <button class="utility close" id="close-help" aria-label="Close controls">×</button>
         <p class="eyebrow"><span></span> THE CONTROLS</p><h2>Make it flick.</h2>
         <dl>
-          <div><dt>01 / Aim</dt><dd>Grab your highlighted pen. Drag opposite the direction you want it to travel.</dd></div>
+          <div><dt>01 / Aim</dt><dd>Grab your highlighted pen and drag back. Press Escape or use Cancel aim to put it back.</dd></div>
           <div><dt>02 / Shoot</dt><dd>Release to flick. Pull farther for power or grab near either end to add spin.</dd></div>
           <div><dt>03 / Score</dt><dd>Knock the other pens off the desk. The last pen left scores. If all pens fall, the round is a draw.</dd></div>
         </dl>

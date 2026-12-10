@@ -42,10 +42,10 @@ test('Player POV follows the selected seat and holds still through a pull', t =>
   rig.select('wide');
   rig.frame(48);
   rig.reset();
-  assert.equal(DEFAULT_CAMERA_VIEW, 'table');
+  assert.equal(DEFAULT_CAMERA_VIEW, 'pov');
   rig.track(match, 0);
   rig.frame(64);
-  assert.ok(Math.abs(camera.position.x) < 1, 'returns to the default table view');
+  assert.ok(camera.position.x < -1.45, 'returns to Player POV behind Player 1');
 });
 
 test('phone views keep both pens visible and Wide opens up the classroom', t => {
@@ -66,14 +66,14 @@ test('phone views keep both pens visible and Wide opens up the classroom', t => 
   assert.equal(wall.visible, true);
 });
 
-test('every view frames the whole playable surface across arena and viewport sizes', t => {
+test('the wider views frame the whole playable surface across arena and viewport sizes', t => {
   const {camera, rig} = setup(t);
   for (const aspect of [.42, .65, .9, 1, 1.77, 2.4]) {
     camera.aspect = aspect;
     camera.updateProjectionMatrix();
     for (const [arena, {width, depth}] of Object.entries(arenas)) {
       rig.track({...match, config: {arena}}, 1);
-      for (const view of ['table', 'top', 'pov', 'close', 'wide']) {
+      for (const view of ['table', 'top', 'close', 'wide']) {
         rig.select(view);
         rig.frame(80);
         for (const x of [-width / 2, width / 2]) {
@@ -85,4 +85,24 @@ test('every view frames the whole playable surface across arena and viewport siz
       }
     }
   }
+});
+
+test('Player POV stays low and keeps its angle as pens land and change sides', t => {
+  const {camera, rig} = setup(t, true);
+  rig.track({...match, phase: 'drop'}, 0);
+  rig.frame(0);
+  const initial = camera.getWorldDirection(new Vector3());
+  assert.ok(initial.x > .7 && Math.abs(initial.y) < .67);
+  const poses = [{p: {x: 2.8, y: .08, z: -1.9}}, {p: {x: -2.7, y: .08, z: 1.95}}];
+  rig.track({...match, pens: poses}, 0);
+  rig.frame(16);
+  assert.ok(camera.getWorldDirection(new Vector3()).distanceTo(initial) < .00001);
+  for (const {p} of poses) {
+    const projected = new Vector3().copy(p).project(camera);
+    assert.ok(Math.abs(projected.x) < .9 && Math.abs(projected.y) < .9);
+  }
+  const cameraPosition = camera.position.clone();
+  rig.track({...match, phase: 'drop'}, 0);
+  rig.frame(32);
+  assert.ok(camera.position.distanceTo(cameraPosition) < .00001);
 });

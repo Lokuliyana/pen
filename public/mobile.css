@@ -190,6 +190,7 @@ input:not([type=radio]) { min-height: 48px; font-size: 16px; border-radius: 5px;
 }
 #arena, .arena-shade { grid-area: arena; }
 #arena { position: relative; overflow: hidden; }
+#cancel-drag { bottom: 16px; }
 .arena-shade { inset: 0; }
 .match-hud {
   position: relative;

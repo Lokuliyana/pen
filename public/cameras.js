@@ -2,7 +2,7 @@ import {MathUtils, Spherical, Vector3} from 'three';
 import {arenas} from './arena-config.js';
 
 export const phonePortraitQuery = '(max-width: 700px) and (orientation: portrait)';
-export const DEFAULT_CAMERA_VIEW = 'table';
+export const DEFAULT_CAMERA_VIEW = 'pov';
 
 export function createCameraRig(camera, portraitWall) {
   const phonePortrait = matchMedia(phonePortraitQuery);
@@ -19,6 +19,8 @@ export function createCameraRig(camera, portraitWall) {
   let arena = arenas.classic;
   let player = 0;
   let players = 2;
+  let povWidth = 0;
+  let povDepth = 0;
   let previousFrame;
   let held = false;
   let moving = false;
@@ -36,9 +38,10 @@ export function createCameraRig(camera, portraitWall) {
       fov = 24;
     } else if (view === 'pov') {
       const side = players === 3 && player === 2 ? 0 : player % 2 ? 1 : -1;
-      const end = players === 2 ? .12 : player < 2 ? .40 : -.40;
-      offset.set(side, narrow ? 1.2 : .86, side ? end : .86);
-      fov = narrow ? 52 : 44;
+      const end = players === 2 ? .08 : player < 2 ? .34 : -.34;
+      focus.y = .10;
+      offset.set(side, narrow ? .79 : .65, side ? end : .94);
+      fov = narrow ? 53 : 44;
     } else if (view === 'wide') {
       offset.set(sideways ? .85 : .20, 1.02, sideways ? .35 : 1.25);
       fov = narrow ? 55 : 46;
@@ -54,8 +57,10 @@ export function createCameraRig(camera, portraitWall) {
     // Fit every corner of the play area plus a margin for the height of a resting pen.
     let distance = 0;
     const inset = view === 'wide' ? .65 : view === 'close' ? .92 : .84;
-    for (const x of [-arena.width / 2, arena.width / 2]) {
-      for (const z of [-arena.depth / 2, arena.depth / 2]) {
+    const halfWidth = view === 'pov' ? Math.max(arena.width * .34, povWidth) : arena.width / 2;
+    const halfDepth = view === 'pov' ? Math.max(arena.depth * .33, povDepth) : arena.depth / 2;
+    for (const x of [-halfWidth, halfWidth]) {
+      for (const z of [-halfDepth, halfDepth]) {
         for (const y of [0, .22]) {
           corner.set(x, y, z).sub(focus);
           const fit = Math.max(Math.abs(corner.dot(right)) / aspect, Math.abs(corner.dot(up))) / (tangent * inset);
@@ -93,10 +98,26 @@ export function createCameraRig(camera, portraitWall) {
     track(state, perspectivePlayer) {
       const preset = arenas[state.config?.arena] ?? arenas.classic;
       const nextPlayer = perspectivePlayer ?? state.turn ?? 0;
-      if (preset !== arena || (view === 'pov' && nextPlayer !== player)) moving = true;
+      if (preset !== arena) povWidth = povDepth = 0;
+      if (preset !== arena || (view === 'pov' && (nextPlayer !== player || players !== state.pens.length))) moving = true;
       arena = preset;
       player = nextPlayer;
       players = state.pens.length;
+      if (state.phase === 'aim') {
+        // Widen the view when needed without moving the viewpoint to the opposite
+        // side or changing the pitch after pens land or cross each other.
+        let x = arena.width * .34;
+        let z = arena.depth * .33;
+        for (const [index, {p}] of state.pens.entries()) {
+          if (state.fallen?.[index]) continue;
+          x = Math.max(x, Math.abs(p.x) + .78);
+          z = Math.max(z, Math.abs(p.z) + .78);
+        }
+        // Keep that coverage for subsequent shots and drops within the match.
+        if (view === 'pov' && (x > povWidth && x > arena.width * .34 || z > povDepth && z > arena.depth * .33)) moving = true;
+        povWidth = Math.max(povWidth, x);
+        povDepth = Math.max(povDepth, z);
+      }
     },
     select(value) {
       if (view !== value) moving = true;
@@ -106,6 +127,7 @@ export function createCameraRig(camera, portraitWall) {
     reset() {
       view = DEFAULT_CAMERA_VIEW;
       arena = arenas.classic;
+      povWidth = povDepth = 0;
       held = false;
       moving = false;
       previousFrame = undefined;

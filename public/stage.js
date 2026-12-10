@@ -6,6 +6,7 @@ import {renderOnDemand} from './render-on-demand.js';
 import {normalizePen} from './pen-model.js';
 import {classroomDesks, deskParts} from './classroom-desks.js';
 import {aimGuideEnd} from './aim-guide.js';
+import {paintDesktop} from './desk-textures.js';
 import {arenas, surfaces, matchConfig, FLOOR_Y, MIN_PULL, MAX_PULL} from './arena-config.js';
 
 const loader = new GLTFLoader();
@@ -249,62 +250,20 @@ const tabletopFinishes = new Map();
 function tabletopFinish(surface, width, depth) {
   const key = [surface, width, depth].join('/');
   if (tabletopFinishes.has(key)) return tabletopFinishes.get(key);
-  const {colors, roughness, finish: textureStyle, scratches} = surfaces[surface];
-  const map = paintedTexture(Math.round(width * 144), Math.round(depth * 144), (ctx, w, h) => {
-    const finish = ctx.createLinearGradient(0, 0, w, h);
-    finish.addColorStop(0, colors[0]);
-    finish.addColorStop(.55, colors[1]);
-    finish.addColorStop(1, colors[2]);
-    ctx.fillStyle = finish;
-    ctx.fillRect(0, 0, w, h);
-    if (textureStyle === 'wood') for (let i = 0; i < h * 2.2; i++) {
-      const y = i * 137 % h;
-      const wave = Math.sin(i * .77) * (4 + i % 26);
-      ctx.strokeStyle = i % 4 ? '#77441e15' : '#ffeccf3a';
-      ctx.lineWidth = .35 + i % 7 * .21;
-      ctx.beginPath();
-      ctx.moveTo(-4, y);
-      ctx.bezierCurveTo(w * .34, y + wave, w * .62, y - wave, w + 4, y + wave * .2);
-      ctx.stroke();
-    }
-    if (textureStyle === 'speckle') for (let i = 0; i < w * h / 100; i++) {
-      const x = (Math.imul(i, 0x9e3779b1) >>> 0) % w;
-      const y = (Math.imul(i, 0x85ebca6b) >>> 0) % h;
-      ctx.fillStyle = i % 3 ? '#fff6d516' : '#1b0d0923';
-      ctx.fillRect(x, y, i % 2 + 1, 1);
-    }
-    for (let i = 1; i <= scratches * width * depth / 31.68; i++) {
-      const x = 17 + i * 197 % (w - 36);
-      const z = 15 + i * 113 % (h - 33);
-      ctx.strokeStyle = i % 2 ? '#6d4a3544' : '#ffe0aa87';
-      ctx.lineWidth = i % 3 ? 1 : 2;
-      ctx.beginPath();
-      ctx.moveTo(x, z);
-      ctx.lineTo(x + 7 + (i * i) % 23, z + i % 12 - 6);
-      ctx.stroke();
-    }
-    if (surface === 'backbench') {
-      ctx.save();
-      ctx.translate(w * .76, h * .73);
-      ctx.rotate(-.15);
-      ctx.font = '18px cursive';
-      ctx.fillStyle = '#4d393551';
-      ctx.fillText('P + R', 0, 0);
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = '#5f433544';
-      ctx.beginPath();
-      ctx.moveTo(-12, 13);
-      ctx.lineTo(40, 9);
-      ctx.stroke();
-      ctx.restore();
-    }
-  });
-  const result = material(0xffffff, {map, roughness});
+  const {roughness, colors} = surfaces[surface];
+  const map = new THREE.CanvasTexture(paintDesktop(surface, width, depth));
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const bumpScale = {classic: .021, scratched: .044, rough: .050, backbench: .058, rubber: .028};
+  const top = material(0xffffff, {map, roughness, bumpMap: map, bumpScale: bumpScale[surface] ?? .009});
+  const edge = material(colors[2], {roughness});
+  const result = {top, edge, materials: [edge, edge, top, edge, edge, edge]};
   if (tabletopFinishes.size >= 8) {
     const oldest = [...tabletopFinishes.keys()].find(entry => entry !== 'classic/2.5/1.42');
     const replaced = tabletopFinishes.get(oldest);
-    replaced.map.dispose();
-    replaced.dispose();
+    replaced.top.map.dispose();
+    replaced.top.dispose();
+    replaced.edge.dispose();
     tabletopFinishes.delete(oldest);
   }
   tabletopFinishes.set(key, result);
@@ -312,7 +271,7 @@ function tabletopFinish(surface, width, depth) {
 }
 
 function classroom(scene) {
-  const tableTop = tabletopFinish('classic', 2.5, 1.42);
+  const {top: tableTop} = tabletopFinish('classic', 2.5, 1.42);
   const trim = material(0x9b5e34, {roughness: .77});
   const steel = material(0x6b6e65, {roughness: .54, metalness: .18});
   const panel = material(0xcda473);
@@ -421,14 +380,14 @@ function classroom(scene) {
   function configure(arena, surface) {
     if (arena === lastArena && surface === lastSurface) return false;
     const {playing, nearby} = classroomDesks(arena);
-    const top = tabletopFinish(surface, playing.width, playing.depth);
+    const {materials} = tabletopFinish(surface, playing.width, playing.depth);
     if (arena !== lastArena) {
       furniture.traverse(node => {
         node.geometry?.dispose();
         if (node.isInstancedMesh) node.dispose();
       });
       furniture.clear();
-      schoolDesks(furniture, [playing], [trim, trim, top, trim, trim, trim]);
+      schoolDesks(furniture, [playing], materials);
       playingTop = furniture.children[0];
       schoolDesks(furniture, nearby);
       schoolChairs(furniture, nearby);
@@ -438,7 +397,7 @@ function classroom(scene) {
         book.rotation.y = index % 2 ? .27 : -.14;
         furniture.add(book);
       }
-    } else playingTop.material[2] = top;
+    } else playingTop.material = materials;
     lastArena = arena;
     lastSurface = surface;
     return true;
@@ -551,6 +510,7 @@ export function createArena(host, input, {onCameraSettled, onResize} = {}) {
   let state;
   let interpolateMotion = true;
   let rerenderPositions = true;
+  let settlingDrop = false;
   let previousFrame;
   let remoteAim;
   const cameraTarget = new THREE.Vector3();
@@ -579,13 +539,13 @@ export function createArena(host, input, {onCameraSettled, onResize} = {}) {
     const wallWasVisible = portraitWall.visible;
     const wasMoving = cameraRig.moving;
     const cameraMoving = cameraRig.frame(now);
-    if (wasMoving && !cameraRig.moving) onCameraSettled?.();
+    const wasSettling = settlingDrop;
     let shadowsChanged = wallWasVisible !== portraitWall.visible;
     if (!state) {
       if (shadowsChanged) stage.updateShadows();
       return cameraMoving;
     }
-    const interpolate = !rerenderPositions && (state.phase === 'drop' || (state.phase === 'moving' && interpolateMotion));
+    const interpolate = !rerenderPositions && (settlingDrop || state.phase === 'drop' || (state.phase === 'moving' && interpolateMotion));
     const positionBlend = 1 - Math.pow(.58, elapsed / 16.7);
     const rotationBlend = 1 - Math.pow(.52, elapsed / 16.7);
     let pensMoving = false;
@@ -618,6 +578,8 @@ export function createArena(host, input, {onCameraSettled, onResize} = {}) {
       marker.scale.setScalar(index === state.turn ? 1.12 : 1);
     });
     rerenderPositions = false;
+    settlingDrop &&= pensMoving;
+    if ((wasMoving || wasSettling) && !cameraRig.moving && !settlingDrop) onCameraSettled?.();
     if (shadowsChanged) stage.updateShadows();
     return cameraMoving || pensMoving || aiming;
   }
@@ -628,7 +590,7 @@ export function createArena(host, input, {onCameraSettled, onResize} = {}) {
   matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', stage.requestRender);
   return {
     canvas,
-    get cameraMoving() { return cameraRig.moving; },
+    get cameraMoving() { return cameraRig.moving || settlingDrop; },
     update(next, perspectivePlayer, {keepCamera = false, smoothMotion = true} = {}) {
       if (!keepCamera) cameraRig.track(next, perspectivePlayer);
       const config = matchConfig(next.config);
@@ -639,7 +601,11 @@ export function createArena(host, input, {onCameraSettled, onResize} = {}) {
         light.shadow.camera.updateProjectionMatrix();
         stage.updateShadows();
       }
-      if (!state || state.round !== next.round || state.ready !== next.ready || state.phase !== next.phase) rerenderPositions = true;
+      if (state?.phase === 'drop' && next.phase === 'aim' && state.round === next.round && state.ready) settlingDrop = true;
+      else if (!state || state.round !== next.round || state.ready !== next.ready || state.phase !== next.phase) {
+        rerenderPositions = true;
+        settlingDrop = false;
+      }
       interpolateMotion = smoothMotion;
       state = next;
       stage.requestRender();
@@ -706,6 +672,7 @@ export function createArena(host, input, {onCameraSettled, onResize} = {}) {
     },
     resetView() {
       cameraRig.reset();
+      settlingDrop = false;
       stage.requestRender();
     },
   };

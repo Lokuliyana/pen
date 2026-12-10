@@ -60,7 +60,7 @@ test('an online shot preview advances the pen without changing the authoritative
 
 test('a local pen swap takes effect when the next round starts automatically', t => {
   const frames = withFrames(t);
-  t.mock.timers.enable({apis: ['setTimeout']});
+  t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1000});
   const states = [];
   const config = {arena: 'narrow', surface: 'rubber'};
   const local = createBrowserMatch({target: 3, pen: 'classic', otherPen: 'slim', config},

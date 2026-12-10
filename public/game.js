@@ -4,6 +4,7 @@ import {arenas, surfaces, matchConfig, MIN_PULL, MAX_PULL, TURN_MS} from './aren
 import {classroomSounds} from './sounds.js';
 import {GAME_SERVER_URL, GAME_SOCKET_OPTIONS} from './deployment.js';
 import {DEFAULT_CAMERA_VIEW} from './cameras.js';
+import {paintDesktop} from './desk-textures.js';
 import {createArena, createPreview, loadPens} from './stage.js';
 import {gameRequests} from './game-requests.js';
 
@@ -33,6 +34,7 @@ const gameModes = {solo: 'Solo versus CPU', local: 'Local versus', create: 'Host
 let currentScreen = 'title';
 let mode = 'solo';
 let seat = 0;
+let povSeat = 0;
 let deskStep = false;
 const selectedPlayerCount = () => Number(document.querySelector('[name=players]:checked').value);
 let preview;
@@ -157,33 +159,70 @@ function select(type, feedback = true) {
   if (feedback) void sound.play('tap');
 }
 
-const arenaPreset = get('arena-preset');
-const tableSurface = get('table-surface');
-for (const [select, options] of [[arenaPreset, arenas], [tableSurface, surfaces]]) {
-  for (const [id, {name}] of Object.entries(options)) select.add(new Option(name, id, id === 'classic', id === 'classic'));
-  select.addEventListener('change', showDeskSelection);
-}
+const deskSelection = matchConfig();
+let deskPickerReady = false;
 
 function deskLabel(config) {
   const {arena, surface} = matchConfig(config);
   return arenas[arena].name + ' · ' + surfaces[surface].name;
 }
 
+function buildDeskPicker() {
+  if (deskPickerReady) return;
+  deskPickerReady = true;
+  for (const [key, options, id] of [['arena', arenas, 'arena-preset'], ['surface', surfaces, 'table-surface']]) {
+    const group = get(id);
+    for (const [value, profile] of Object.entries(options)) {
+      const label = document.createElement('label');
+      label.className = 'desk-card';
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = id;
+      input.value = value;
+      const tile = document.createElement('span');
+      tile.className = 'desk-tile';
+      const visual = document.createElement('span');
+      visual.className = 'desk-tile-visual';
+      visual.setAttribute('aria-hidden', 'true');
+      if (key === 'surface') {
+        visual.append(paintDesktop(value, 7.2, 4.4, 32));
+      } else {
+        const diagram = document.createElement('span');
+        diagram.style.width = profile.width * 5 + 'px';
+        diagram.style.height = profile.depth * 5 + 'px';
+        visual.append(diagram);
+      }
+      const name = document.createElement('strong');
+      name.textContent = profile.name;
+      tile.append(visual, name);
+      label.append(input, tile);
+      group.append(label);
+      input.addEventListener('change', () => {
+        deskSelection[key] = value;
+        showDeskSelection();
+        void sound.play('tap');
+      });
+    }
+  }
+}
+
 function showDeskSelection() {
-  const arena = arenas[arenaPreset.value];
-  const surface = surfaces[tableSurface.value];
-  const notes = surface.friction < .50 ? 'Low grip · Longer slides and spin' :
-    surface.friction >= .74 ? 'High grip · Shorter slides and spin' : 'Moderate grip · Balanced slide and spin';
-  get('desk-summary').textContent = deskLabel({arena: arenaPreset.value, surface: tableSurface.value});
+  if (!deskPickerReady) return;
+  const arena = arenas[deskSelection.arena];
+  const surface = surfaces[deskSelection.surface];
+  get('desk-summary').textContent = surface.name;
+  get('desk-grip').textContent = surface.friction < .50 ? 'Low grip · Longer slides' :
+    surface.friction >= .74 ? 'High grip · Shorter slides' : 'Medium grip · Balanced slide';
   get('arena-description').textContent = arena.width + ' × ' + arena.depth + ' · ' + arena.description;
-  get('surface-description').textContent = notes + '. ' + surface.tip;
+  get('surface-description').textContent = surface.tip;
   const shape = get('desk-shape');
   shape.style.width = 100 * arena.width / 9.6 + '%';
   shape.style.aspectRatio = arena.width + ' / ' + arena.depth;
-  const grain = surface.finish === 'wood' ? 'repeating-linear-gradient(4deg, transparent 0 3px, #3d231a22 4px 5px), ' : '';
-  shape.style.background = grain + 'linear-gradient(145deg, ' + surface.colors.join(', ') + ')';
+  shape.style.setProperty('--desk-edge', surface.colors[2]);
+  shape.replaceChildren(paintDesktop(deskSelection.surface, arena.width, arena.depth, 110));
+  get('arena-preset').querySelector('[value="' + deskSelection.arena + '"]').checked = true;
+  get('table-surface').querySelector('[value="' + deskSelection.surface + '"]').checked = true;
 }
-showDeskSelection();
 
 function reviewRoom() {
   const code = roomToJoin;
@@ -244,7 +283,11 @@ function openGarage(nextMode, nextSeat = 0, chooseDesk = nextMode !== 'join' && 
   setupError();
   if (mode === 'join') reviewRoom();
   else get('ready').disabled = false;
-  if (deskStep) arenaPreset.focus({preventScroll: true});
+  if (deskStep) {
+    buildDeskPicker();
+    showDeskSelection();
+    get('table-surface').querySelector(':checked').focus({preventScroll: true});
+  }
   else {
     select(chosen[seat], false);
     get('pen-roster').querySelector('[aria-pressed=true]').focus({preventScroll: true});
@@ -261,7 +304,7 @@ function setGarageAction() {
 }
 
 function deskChoice() {
-  return {arena: arenaPreset.value, surface: tableSurface.value};
+  return {...deskSelection};
 }
 
 get('player-count').addEventListener('change', setGarageAction);
@@ -380,6 +423,7 @@ async function enterMatch(watch = false) {
 
 function startMatch(response) {
   session = response;
+  povSeat = response.player ?? 0;
   get('view-mode').hidden = !response.spectator;
   if (response.code) {
     storeRoom(response);
@@ -397,6 +441,11 @@ function startMatch(response) {
       pointerup: finishDrag,
       pointercancel: event => { if (drag?.pointer === event.pointerId) clearAim(); },
       lostpointercapture: event => { if (drag?.pointer === event.pointerId) clearAim(); },
+      contextmenu: event => {
+        if (!drag) return;
+        event.preventDefault();
+        clearAim();
+      },
     }, {onCameraSettled: updateArenaPointer, onResize: clearAim});
     if (response.token) sendPresence();
     return true;
@@ -486,7 +535,7 @@ function setPower(value, dx = 0, dz = 0, grab) {
 function clearAim() {
   const pointer = drag?.pointer;
   if (drag?.placing && arena && state && session) {
-    arena.update(state, session.local ? state.turn : session.player);
+    arena.update(state, povSeat);
   }
   drag = undefined;
   if (pointer !== undefined && arena?.canvas.hasPointerCapture(pointer)) arena.canvas.releasePointerCapture(pointer);
@@ -511,8 +560,9 @@ function canAim() {
 }
 
 function updateArenaPointer() {
+  get('cancel-drag').hidden = !drag;
   const arenaControl = get('arena').dataset;
-  const control = drag?.placing ? 'drag' :
+  const control = drag ? 'drag' :
     canAim() ? (placementMode ? 'place' : 'aim') : '';
   if (arenaControl.control !== control) arenaControl.control = control;
 }
@@ -574,7 +624,7 @@ function moveDrag(event) {
   if (drag.placing) {
     const pens = state.pens.slice();
     pens[state.turn] = {...pens[state.turn], p: {...drag.origin, x: drag.origin.x - dx, z: drag.origin.z - dz}};
-    arena.update({...state, pens}, session.local ? state.turn : session.player, {keepCamera: true});
+    arena.update({...state, pens}, povSeat, {keepCamera: true});
     return;
   }
   setPower(Math.hypot(dx, dz) / MAX_PULL, dx, dz, drag.grab);
@@ -611,11 +661,10 @@ function shootOnline(shot) {
 
 function showFlickPreview(flick, shot) {
   const initialState = state;
-  const player = session.spectator ? state.turn : session.player;
   void browserSimulation?.then(simulation => {
     if (onlineFlick !== flick || state.turn !== flick.turn) return;
     flick.stop = simulation?.previewFlick(initialState, shot, next => {
-      arena.update(next, player, {smoothMotion: false});
+      arena.update(next, povSeat, {smoothMotion: false});
       refreshHud(next);
     });
   });
@@ -623,6 +672,12 @@ function showFlickPreview(flick, shot) {
 
 function finishDrag(event) {
   if (drag?.pointer !== event.pointerId) return;
+  const cancel = get('cancel-drag').getBoundingClientRect();
+  if (event.clientX >= cancel.left && event.clientX <= cancel.right &&
+      event.clientY >= cancel.top && event.clientY <= cancel.bottom) {
+    clearAim();
+    return;
+  }
   const point = arena.point(event, drag.point.y);
   if (drag.placing && point) {
     const position = {x: drag.origin.x + point.x - drag.point.x, z: drag.origin.z + point.z - drag.point.z};
@@ -931,7 +986,7 @@ function receiveState(next) {
     clearOnlineFlick();
   }
   if (!onlineFlick?.stop) {
-    arena.update(next, session.local || session.spectator ? next.turn : session.player, {smoothMotion: !browserMatch});
+    arena.update(next, povSeat, {smoothMotion: !browserMatch});
   }
   refreshHud(next);
   get('lobby').hidden = next.ready || Boolean(session.spectator);
@@ -1004,7 +1059,7 @@ socket.on('flick', shot => {
 socket.on('flick-cancel', id => {
   if (!onlineFlick || onlineFlick.id !== id || state?.phase !== 'aim') return;
   clearOnlineFlick();
-  arena.update(state, session.spectator ? state.turn : session.player);
+  arena.update(state, povSeat);
   refreshHud(state);
 });
 socket.on('pen-sounds', cues => { if (session?.code) playPenSounds(cues); });
@@ -1206,9 +1261,7 @@ get('next').onclick = () => {
   if (!session || session.spectator || get('next').disabled || state?.phase !== 'won') return;
   const chooseDesk = !session.code || session.player === 0;
   const config = matchConfig(state.rematch?.config ?? state.config);
-  arenaPreset.value = config.arena;
-  tableSurface.value = config.surface;
-  showDeskSelection();
+  Object.assign(deskSelection, config);
   state.types.forEach((type, index) => { chosen[index] = type; });
   openGarage('rematch', session.local ? 0 : session.player, chooseDesk);
 };
@@ -1221,11 +1274,21 @@ function selectCamera(button) {
 
 get('camera').onclick = () => {
   clearAim();
-  get('camera-hint').hidden = !session?.local;
+  get('camera-side').hidden = !(session?.local || session?.spectator);
+  get('camera-side').textContent = 'Switch POV seat (Player ' + (povSeat + 1) + ')';
   get('camera').setAttribute('aria-expanded', 'true');
   cameraPicker.showModal();
   cameraButtons.find(button => button.getAttribute('aria-pressed') === 'true').focus();
 };
+get('camera-side').onclick = () => {
+  if (!state || !(session?.local || session?.spectator)) return;
+  povSeat = (povSeat + 1) % state.pens.length;
+  selectCamera(cameraButtons.find(button => button.dataset.cameraView === 'pov'));
+  arena.update(state, povSeat);
+  cameraPicker.close();
+};
+get('cancel-drag').addEventListener('pointerdown', clearAim);
+get('cancel-drag').onclick = clearAim;
 cameraPicker.addEventListener('close', () => get('camera').setAttribute('aria-expanded', 'false'));
 for (const button of cameraButtons) {
   button.onclick = () => {
@@ -1260,6 +1323,12 @@ get('copy').onclick = async () => {
 };
 
 document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && event.repeat) return;
+  if (event.key === 'Escape' && currentScreen === 'game' && (drag || keyboardAim)) {
+    event.preventDefault();
+    clearAim();
+    return;
+  }
   if (event.key === 'Escape' && !controls.open && !cameraPicker.open && !document.fullscreenElement && currentScreen === 'game') {
     if (placementMode) {
       clearAim();
