@@ -1,5 +1,5 @@
 import {DT, Match} from './physics.js';
-import {ROUND_RESULT_MS} from './arena-config.js';
+import {ROUND_RESULT_MS, TURN_MS} from './arena-config.js';
 
 const rookCounters = {
   heavy: ['heavy', 'grip'],
@@ -36,35 +36,81 @@ function physicsFrames(step, render) {
   };
 }
 
-export function createBrowserMatch(data, publish, playSounds) {
+export function createBrowserMatch(data, publish, playSounds, {saved, save} = {}) {
   const game = new Match(data.target, data.pens ?? [data.pen, data.otherPen], {scatter: data.scatter === true});
+  let motion = saved?.motion;
+  if (saved?.checkpoint) {
+    game.restore(saved.checkpoint);
+    if (motion) {
+      game.shot(game.turn, motion.shot);
+      const steps = Math.min(1200, Math.floor(Math.max(0, Date.now() - motion.at) / (DT * 1000)));
+      for (let step = 0; step < steps && game.phase === 'moving'; step++) game.tick();
+    }
+  }
   const names = (data.names ?? [data.name, data.other]).map((name, index) => name || 'Player ' + (index + 1));
   if (data.solo) names[1] = 'Desk Rook';
   let dirty = true;
   let nextRoundTimer;
-  let roundDeadline;
-  let nextPens = [];
-  let roundReady = [];
+  let roundDeadline = saved?.roundDeadline;
+  let nextPens = saved?.nextPens ?? [];
+  let roundReady = saved?.roundReady ?? [];
+  let turnDeadline = saved?.turnDeadline;
+  let turnTimer;
+  let persistedPhase;
+  let persistedTurn;
+  let aimCheckpoint;
+
+  function persist() {
+    save?.({
+      checkpoint: motion?.checkpoint ?? game.checkpoint(), motion, turnDeadline, roundDeadline, nextPens, roundReady,
+    });
+  }
 
   function publishState() {
+    if (game.phase !== 'moving') motion = undefined;
+    if (game.phase === 'aim') {
+      if (turnTimer === undefined) {
+        turnDeadline ??= Date.now() + TURN_MS;
+        turnTimer = setTimeout(() => {
+          turnTimer = turnDeadline = undefined;
+          if (game.expireTurn()) {
+            dirty = true;
+            frames.start();
+          }
+        }, Math.max(0, turnDeadline - Date.now()));
+      }
+      aimCheckpoint = game.checkpoint();
+    } else {
+      clearTimeout(turnTimer);
+      turnTimer = turnDeadline = undefined;
+    }
     const snapshot = {...game.state(), ready: true, solo: data.solo, names};
+    if (game.phase === 'aim') snapshot.turnRemainingMs = Math.max(0, turnDeadline - Date.now());
     if (game.phase === 'round') {
       if (nextRoundTimer === undefined) {
-        roundDeadline = performance.now() + ROUND_RESULT_MS;
-        roundReady = names.map((_, index) => Boolean(data.solo && index === 1));
-        nextRoundTimer = setTimeout(advance, ROUND_RESULT_MS);
+        roundDeadline ??= Date.now() + ROUND_RESULT_MS;
+        if (!roundReady.length) roundReady = names.map((_, index) => Boolean(data.solo && index === 1));
+        nextRoundTimer = setTimeout(advance, Math.max(0, roundDeadline - Date.now()));
       }
       Object.assign(snapshot, {
         nextPens: nextPens.slice(),
         roundReady: roundReady.slice(),
-        roundRemainingMs: Math.max(0, roundDeadline - performance.now()),
+        roundRemainingMs: Math.max(0, roundDeadline - Date.now()),
       });
+    }
+    if (persistedPhase !== game.phase || persistedTurn !== game.turn) {
+      persistedPhase = game.phase;
+      persistedTurn = game.turn;
+      persist();
     }
     publish(snapshot);
   }
 
   const frames = physicsFrames(now => {
-    if (data.solo) game.tickBot(now);
+    if (data.solo && (turnDeadline === undefined || Date.now() < turnDeadline)) {
+      const shot = game.tickBot(now);
+      if (shot) motion = {shot, checkpoint: aimCheckpoint, at: Date.now()};
+    }
     if (!['moving', 'drop'].includes(game.phase)) return;
     dirty = true;
     const sounds = game.tick();
@@ -82,8 +128,9 @@ export function createBrowserMatch(data, publish, playSounds) {
     }
     if (!game.next(nextPens)) return;
     clearTimeout(nextRoundTimer);
-    nextRoundTimer = undefined;
+    nextRoundTimer = roundDeadline = undefined;
     nextPens = [];
+    roundReady = [];
     dirty = true;
     frames.start();
   }
@@ -91,20 +138,32 @@ export function createBrowserMatch(data, publish, playSounds) {
   return {
     start: frames.start,
     shot(data) {
-      if (game.shot(game.turn, data)) frames.start();
+      if (Date.now() >= turnDeadline || !game.shot(game.turn, data)) return;
+      motion = {shot: data, checkpoint: aimCheckpoint, at: Date.now()};
+      frames.start();
+    },
+    placePen(data) {
+      if (Date.now() >= turnDeadline || !game.placePen(game.turn, data)) return false;
+      persist();
+      publishState();
+      return true;
     },
     chooseRoundPen(player, type, ready = false) {
-      if (game.phase !== 'round' || roundReady[player] !== false || performance.now() >= roundDeadline) return;
+      if (game.phase !== 'round' || roundReady[player] !== false || Date.now() >= roundDeadline) return;
       nextPens[player] = type;
       roundReady[player] = ready;
       if (roundReady.every(Boolean)) advance();
-      else publishState();
+      else {
+        persist();
+        publishState();
+      }
     },
     next() {
       if (game.phase === 'won') advance();
     },
     dispose() {
       clearTimeout(nextRoundTimer);
+      clearTimeout(turnTimer);
       frames.stop();
       game.dispose();
     },

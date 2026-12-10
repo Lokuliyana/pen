@@ -5,3 +5,4 @@ export const FLOOR_Y = -2.97;
 export const MIN_PULL = .035;
 export const MAX_PULL = 1.5;
 export const ROUND_RESULT_MS = 8000;
+export const TURN_MS = 20000;

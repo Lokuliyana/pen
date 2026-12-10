@@ -169,6 +169,7 @@ export class Match {
     this.lastHit = -Infinity;
     this.botDue = 0;
     this.result = '';
+    this.canPlace = false;
     this.release = release;
     this.dropLanding = null;
     if (!dropping) this.stopPens();
@@ -247,6 +248,7 @@ export class Match {
       true
     );
     this.phase = 'moving';
+    this.canPlace = false;
     this.elapsed = 0;
     this.quiet = 0;
     this.lastHit = -Infinity;
@@ -287,7 +289,45 @@ export class Match {
     const angle = Math.atan2(best.dz, best.dx) + (Math.random() - .5) * .10;
     const power = Math.min(MAX_PULL, .57 + best.distance * .26 + best.rivalEdge * .07,
       Math.max(.24, best.ownEdge * .45));
-    return this.shot(1, {dx: Math.cos(angle) * power, dz: Math.sin(angle) * power, offset: 0});
+    const shot = {dx: Math.cos(angle) * power, dz: Math.sin(angle) * power, offset: 0};
+    return this.shot(1, shot) ? shot : false;
+  }
+
+  nextTurn() {
+    do this.turn = (this.turn + 1) % this.pens.length;
+    while (this.fallen[this.turn]);
+  }
+
+  expireTurn() {
+    if (this.phase !== 'aim') return false;
+    this.nextTurn();
+    this.canPlace = true;
+    this.botDue = 0;
+    return true;
+  }
+
+  placePen(player, {x, z}) {
+    if (this.phase !== 'aim' || !this.canPlace || this.turn !== player ||
+        ![x, z].every(Number.isFinite)) return false;
+    const body = this.pens[player];
+    const spec = profiles[this.types[player]];
+    const {y, w} = body.rotation();
+    const half = spec.length / 2;
+    if (Math.abs(x) + Math.abs(1 - 2 * y * y) * half + spec.radius > WIDTH / 2 ||
+        Math.abs(z) + Math.abs(2 * w * y) * half + spec.radius > DEPTH / 2) return false;
+
+    this.world.propagateModifiedBodyPositionsToColliders();
+    const collider = body.collider(0);
+    const position = {x, y: TABLE_HEIGHT, z};
+    const rotation = collider.rotation();
+    for (const [index, rival] of this.pens.entries()) {
+      if (index === player || this.fallen[index]) continue;
+      const other = rival.collider(0);
+      if (collider.shape.contactShape(position, rotation, other.shape, other.translation(), other.rotation(), .01)) return false;
+    }
+    body.setTranslation(position, false);
+    this.canPlace = false;
+    return true;
   }
 
   restoreAim({pens, turn, fallen = pens.map(() => false)}) {
@@ -328,6 +368,7 @@ export class Match {
     this.round = checkpoint.round;
     this.score = checkpoint.score.slice();
     this.result = checkpoint.result;
+    this.canPlace = Boolean(checkpoint.canPlace);
   }
 
   tickDrop() {
@@ -444,8 +485,7 @@ export class Match {
 
     const survivors = this.fallen.reduce((count, fallen) => count + Number(!fallen), 0);
     if (survivors > 1) {
-      do this.turn = (this.turn + 1) % this.pens.length;
-      while (this.fallen[this.turn]);
+      this.nextTurn();
       this.phase = 'aim';
       return sounds;
     }
@@ -482,6 +522,7 @@ export class Match {
       fallen: this.fallen.slice(),
       score: this.score.slice(),
       turn: this.turn,
+      canPlace: this.canPlace,
       phase: this.phase,
       round: this.round,
       target: this.target,

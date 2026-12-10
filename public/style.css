@@ -209,14 +209,11 @@ input:not([type=radio]) {
 .power progress::-webkit-progress-bar { background: #d8dcde; }
 .power progress::-webkit-progress-value { background: var(--meter-ink); }
 .power progress::-moz-progress-bar { background: var(--meter-ink); }
-.aim-readout {
-  position: absolute; inset: 0 auto auto 0; z-index: 1; pointer-events: none;
-  min-width: 52px; padding: 4px 7px 3px; text-align: center; color: #fff;
-  background: #18273a; border: 1px solid var(--aim-ink); border-bottom-width: 3px;
-  border-radius: 4px; box-shadow: 0 2px 4px #10182c64;
-  font: 900 14px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap;
-}
-.aim-readout[data-maxed=true] { color: #172130; background: var(--aim-ink); }
+.turn-heading { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; }
+#turn-clock { color: var(--muted); font: 700 .77rem var(--mono); font-variant-numeric: tabular-nums; }
+#turn-clock[data-urgent=true] { color: var(--red); }
+#move-pen { margin-top: 4px; min-height: 36px; border-color: var(--line); background: #fff8e9; pointer-events: auto; }
+#move-pen[aria-pressed=true] { color: var(--blue); border-color: var(--blue); }
 .match-actions { display: flex; justify-content: end; gap: 6px; }
 .match-actions .utility { background: #fff8eaf5; border-color: var(--line); pointer-events: auto; }
 .match-actions .utility:hover { border-color: var(--blue); }

@@ -259,7 +259,6 @@ input:not([type=radio]) { min-height: 48px; font-size: 16px; border-radius: 5px;
 }
 #camera { max-width: 117px; }
 #camera-views .dialog-content h2 { margin-top: 3px; }
-.aim-readout { font-size: 14px; }
 .arena-overlay {
   place-items: end center;
   padding: 10px 0 0;

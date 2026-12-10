@@ -393,115 +393,57 @@ function classroom(scene) {
   return portraitWall;
 }
 
-function createAimGuide(scene, host, camera) {
+function createAimGuide(scene) {
   const guide = new THREE.Group();
   guide.visible = false;
   scene.add(guide);
 
-  const readout = host.querySelector('#aim-readout');
-  const anchor = new THREE.Vector3();
-  const projected = new THREE.Vector3();
-  const overlay = {toneMapped: false, depthTest: false, depthWrite: false};
-  const colors = [0x61d7ff, 0xff8386, 0x59e5ae, 0xd9adff];
-  const ink = new THREE.MeshBasicMaterial({color: colors[0], ...overlay});
-  const dark = new THREE.MeshBasicMaterial({color: 0x192638, ...overlay});
-  const strip = new THREE.PlaneGeometry(1, 1);
+  const ink = new THREE.MeshBasicMaterial({
+    transparent: true, opacity: .55, depthTest: false, depthWrite: false, toneMapped: false,
+  });
+  const marks = new THREE.Shape();
+  marks.moveTo(-.23, .095);
+  marks.lineTo(-.19, .111);
+  marks.lineTo(0, 0);
+  marks.lineTo(-.19, -.111);
+  marks.lineTo(-.23, -.095);
+  marks.lineTo(-.064, 0);
+  marks.closePath();
 
-  function flat(parent, geometry, paint, layer) {
-    const mesh = new THREE.Mesh(geometry, paint);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.renderOrder = 10 + layer;
-    parent.add(mesh);
-    return mesh;
+  const geometry = new THREE.ShapeGeometry(marks);
+  const chevrons = [new THREE.Mesh(geometry, ink), new THREE.Mesh(geometry, ink)];
+  for (const mark of chevrons) {
+    mark.rotation.x = -Math.PI / 2;
+    mark.renderOrder = 10;
+    guide.add(mark);
   }
-
-  function stripe(mesh, start, end, width) {
-    mesh.position.x = (start + end) / 2;
-    mesh.scale.set(end - start, width, 1);
-  }
-
-  const tether = flat(guide, strip, dark, 0);
-  const tension = flat(guide, strip, ink, 1);
-  const handle = new THREE.Group();
-  guide.add(handle);
-  flat(handle, new THREE.CircleGeometry(.135, 24), dark, 2);
-  flat(handle, new THREE.RingGeometry(.076, .104, 24), ink, 3);
-  flat(handle, new THREE.CircleGeometry(.023, 12), ink, 3);
-
-  const direction = new THREE.Group();
-  guide.add(direction);
-  const rail = flat(direction, strip, dark, 0);
-  const charge = flat(direction, strip, ink, 1);
-  const arrowShape = new THREE.Shape();
-  arrowShape.moveTo(0, 0);
-  arrowShape.lineTo(-.40, .20);
-  arrowShape.lineTo(-.33, 0);
-  arrowShape.lineTo(-.40, -.20);
-  arrowShape.closePath();
-  const arrowGeometry = new THREE.ShapeGeometry(arrowShape);
-  const arrow = flat(direction, arrowGeometry, dark, 2);
-  const arrowFill = flat(direction, arrowGeometry, ink, 3);
-  let previousColor;
 
   return {
     update(origin, dx, dz, player) {
       const pull = Math.hypot(dx, dz);
-      guide.visible = pull >= MIN_PULL;
-      readout.hidden = !guide.visible;
-      if (!guide.visible) return;
+      if (pull < MIN_PULL) {
+        guide.visible = false;
+        return;
+      }
 
       const x = dx / pull;
       const z = dz / pull;
-      const power = Math.min(1, pull / MAX_PULL);
       const edgeX = x === 0 ? Infinity : (Math.sign(x) * DESK_WIDTH / 2 - origin.x) / x;
       const edgeZ = z === 0 ? Infinity : (Math.sign(z) * DESK_DEPTH / 2 - origin.z) / z;
-      const end = Math.min(edgeX, edgeZ, 3.75) - .10;
-      const stretch = Math.min(pull, MAX_PULL * 1.35);
+      const end = Math.min(edgeX, edgeZ, 1.15) - .08;
+      guide.visible = end > .10;
+      if (!guide.visible) return;
 
       guide.position.copy(origin);
       guide.rotation.y = -Math.atan2(z, x);
-      stripe(tether, -stretch, 0, .080);
-      stripe(tension, -stretch, 0, .025 + .018 * power);
-      handle.position.x = -stretch;
-      anchor.set(origin.x - x * stretch, origin.y, origin.z - z * stretch);
-
-      direction.visible = end > .34;
-      if (direction.visible) {
-        const start = .28;
-        const headScale = Math.min(1, (end - start) / .58);
-        const neck = end - .33 * headScale;
-        stripe(rail, start, neck, .13);
-        stripe(charge, start, THREE.MathUtils.lerp(start, neck, .14 + .86 * power), .069);
-        arrow.position.x = end;
-        arrow.scale.setScalar(headScale);
-        arrowFill.position.x = end - .067 * headScale;
-        arrowFill.scale.setScalar(.59 * headScale);
-      }
-
-      const maxed = power === 1;
-      const color = maxed ? 0xffc96a : colors[player];
-      if (previousColor !== color) {
-        ink.color.setHex(color);
-        readout.style.setProperty('--aim-ink', '#' + ink.color.getHexString());
-        readout.dataset.maxed = String(maxed);
-        previousColor = color;
-      }
-      const label = Math.round(power * 100) + '%';
-      if (readout.textContent !== label) readout.textContent = label;
+      ink.color.setHex(teams[player]);
+      ink.opacity = .48 + .22 * Math.min(1, pull / MAX_PULL);
+      chevrons[0].position.x = end;
+      chevrons[0].scale.setScalar(Math.min(1, end / .48));
+      chevrons[1].position.x = end - .26;
+      chevrons[1].visible = end > .72;
     },
-    positionReadout() {
-      if (readout.hidden) return;
-      projected.copy(anchor).project(camera);
-      const x = (projected.x + 1) * host.clientWidth / 2;
-      const y = (1 - projected.y) * host.clientHeight / 2;
-      const left = Math.round(THREE.MathUtils.clamp(x, 34, host.clientWidth - 34));
-      const top = Math.round(THREE.MathUtils.clamp(y - 12, 48, host.clientHeight - 27));
-      readout.style.transform = `translate(${left}px, ${top}px) translate(-50%, -100%)`;
-    },
-    clear() {
-      guide.visible = false;
-      readout.hidden = true;
-    },
+    clear() { guide.visible = false; },
   };
 }
 
@@ -534,7 +476,7 @@ export function createArena(host, input) {
 
   const ray = new THREE.Raycaster();
   const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -.075);
-  const guide = createAimGuide(scene, host, camera);
+  const guide = createAimGuide(scene);
   const cameraRig = createCameraRig(camera, portraitWall);
   let state;
   let rerenderPositions = true;
@@ -559,7 +501,6 @@ export function createArena(host, input) {
     const wallWasVisible = portraitWall.visible;
     const cameraMoving = cameraRig.frame(now);
     let shadowsChanged = wallWasVisible !== portraitWall.visible;
-    guide.positionReadout();
     if (!state) {
       if (shadowsChanged) stage.updateShadows();
       return cameraMoving;
@@ -607,8 +548,8 @@ export function createArena(host, input) {
   matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', stage.requestRender);
   return {
     canvas,
-    update(next, perspectivePlayer) {
-      cameraRig.track(next, perspectivePlayer);
+    update(next, perspectivePlayer, {keepCamera = false} = {}) {
+      if (!keepCamera) cameraRig.track(next, perspectivePlayer);
       if (!state || state.round !== next.round || state.ready !== next.ready || state.phase !== next.phase) rerenderPositions = true;
       state = next;
       stage.requestRender();

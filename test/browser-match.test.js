@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createBrowserMatch, previewFlick} from '../public/browser-match.js';
 import {Match} from '../physics.js';
-import {ROUND_RESULT_MS} from '../public/arena-config.js';
+import {ROUND_RESULT_MS, TURN_MS} from '../public/arena-config.js';
 
 const shot = {dx: 1, dz: 0, offset: 0};
 
@@ -112,4 +112,52 @@ test('Desk Rook readies itself and changes pens for the next round', t => {
   match.chooseRoundPen(0, 'heavy', true);
   assert.equal(states.at(-1).round, 2);
   assert.deepEqual(states.at(-1).types, ['heavy', 'grip']);
+});
+
+test('reloading a match preserves the same turn deadline and allows a legal move after timeout', t => {
+  withFrames(t);
+  t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1000});
+  const data = {target: 3, pen: 'classic', otherPen: 'slim', local: true};
+  let saved;
+  let state;
+  const publish = next => { state = next; };
+  const original = createBrowserMatch(data, publish, () => {}, {save: next => { saved = next; }});
+  original.start();
+  t.mock.timers.tick(TURN_MS - 1000);
+  original.dispose();
+
+  const restored = createBrowserMatch(data, publish, () => {}, {saved});
+  t.after(() => restored.dispose());
+  restored.start();
+  assert.equal(state.turn, 0);
+  assert.equal(state.turnRemainingMs, 1000);
+  t.mock.timers.tick(1000);
+  assert.equal(state.turn, 1);
+  assert.equal(state.canPlace, true);
+  assert.equal(restored.placePen({x: -1.45, z: 0}), false);
+  assert.equal(restored.placePen({x: 0, z: 2.2}), false);
+  assert.equal(restored.placePen({x: 1, z: 1}), true);
+  assert.equal(state.pens[1].p.z, 1);
+  assert.equal(state.canPlace, false);
+  assert.equal(restored.placePen({x: 1, z: 0}), false);
+});
+
+test('reloading during a flick restores the launch and its outcome', t => {
+  withFrames(t);
+  t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1000});
+  const data = {target: 3, pen: 'classic', otherPen: 'slim'};
+  let saved;
+  const original = createBrowserMatch(data, () => {}, () => {}, {save: next => { saved = next; }});
+  original.start();
+  original.shot({dx: 0, dz: 1.5, offset: 0});
+  assert.ok(saved.motion);
+  original.dispose();
+  t.mock.timers.tick(3000);
+
+  let state;
+  const restored = createBrowserMatch(data, next => { state = next; }, () => {}, {saved});
+  t.after(() => restored.dispose());
+  restored.start();
+  assert.equal(state.phase, 'round');
+  assert.deepEqual(state.score, [0, 1]);
 });

@@ -5,7 +5,7 @@ import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {Server} from 'socket.io';
 import {DT, Match} from './physics.js';
-import {MAX_PULL, ROUND_RESULT_MS} from './public/arena-config.js';
+import {MAX_PULL, ROUND_RESULT_MS, TURN_MS} from './public/arena-config.js';
 import {validPen} from './public/profiles.js';
 import {durableRooms, loadRoomRecord, ROOM_LIFETIME, RoomConflict, saveRoomRecord} from './room-store.js';
 
@@ -51,6 +51,12 @@ function canPlay(room) {
   return ready(room) && room.record.seats.every(connected);
 }
 
+function turnDeadline(room) {
+  const {record, game} = room;
+  const elapsed = record.flick ? game.elapsed : game.dropElapsed;
+  return record.turnDue ?? (record.playAt ?? record.savedAt) + elapsed * 1000 + TURN_MS;
+}
+
 function emitState(room, recipients = io.to(room.record.code)) {
   const {record, game} = room;
   const now = Date.now();
@@ -59,6 +65,7 @@ function emitState(room, recipients = io.to(room.record.code)) {
     ...game.state(),
     action: record.action,
     roundRemainingMs: game.phase === 'round' ? Math.max(0, room.roundDue - now) : undefined,
+    turnRemainingMs: ready(room) && game.phase === 'aim' ? Math.min(TURN_MS, Math.max(0, turnDeadline(room) - now)) : undefined,
     nextPens: game.phase === 'round' ? record.nextPens : undefined,
     roundReady: game.phase === 'round' ? record.roundReady : undefined,
     ready: ready(room),
@@ -308,7 +315,7 @@ async function submitShot(socket, data) {
       const player = currentPlayer(socket, room);
       const expectedAction = preview?.action ?? data?.action;
       if ((expectedAction !== undefined && expectedAction !== record.action) ||
-          !canPlay(room) || !game.canShoot(player, data)) return false;
+          !ready(room) || Date.now() >= turnDeadline(room) || !game.canShoot(player, data)) return false;
       const {dx, dz, offset} = data;
       const flick = {turn: player, dx, dz, offset};
       if (!preview) {
@@ -317,7 +324,7 @@ async function submitShot(socket, data) {
         socket.to(code).emit('flick', preview);
       }
       const checkpoint = game.checkpoint();
-      const updated = await commit(room, {checkpoint, action: record.action + 1, playAt: Date.now(), flick});
+      const updated = await commit(room, {checkpoint, action: record.action + 1, playAt: Date.now(), flick, turnDue: undefined});
       emitState(updated);
       return true;
     });
@@ -334,8 +341,33 @@ async function advanceRound(room) {
   const checkpoint = openingCheckpoint(nextGame);
   emitState(await commit(room, {
     checkpoint, action: record.action + 1, playAt: Date.now() + 150, flick: null,
-    nextPens: undefined, roundReady: undefined,
+    nextPens: undefined, roundReady: undefined, turnDue: undefined,
   }));
+}
+
+async function saveTurnChange(room, change, turnDue) {
+  const game = matchFrom(room.game.checkpoint());
+  let checkpoint;
+  try {
+    if (!change(game)) return false;
+    checkpoint = game.checkpoint();
+  } finally {
+    game.dispose();
+  }
+  emitState(await commit(room, {
+    checkpoint, action: room.record.action + 1, playAt: Date.now(), flick: null, turnDue,
+  }));
+  return true;
+}
+
+async function placePen(socket, data) {
+  if (!socket.data.code) return false;
+  return withRoom(socket.data.code, async room => {
+    const due = turnDeadline(room);
+    const player = currentPlayer(socket, room);
+    if (player < 0 || !room.game.canPlace || data.action !== room.record.action || Date.now() >= due) return false;
+    return saveTurnChange(room, game => game.placePen(player, data), due);
+  });
 }
 
 async function updateRoundChoice(socket, data) {
@@ -410,7 +442,7 @@ io.on('connection', socket => {
   });
   socket.on('aim', data => {
     const room = rooms.get(socket.data.code);
-    if (!room || !canPlay(room) || socket.data.away || currentPlayer(socket, room) !== room.game.turn || room.game.phase !== 'aim') return;
+    if (!room || !ready(room) || socket.data.away || currentPlayer(socket, room) !== room.game.turn || room.game.phase !== 'aim') return;
     if (data === null) {
       socket.data.lastAim = undefined;
       return socket.to(room.record.code).emit('aim', null);
@@ -425,6 +457,7 @@ io.on('connection', socket => {
     (first ? recipients : recipients.volatile).emit('aim', {dx, dz});
   });
   handleGameRequest(socket, 'shot', submitShot);
+  handleGameRequest(socket, 'place-pen', placePen);
   handleGameRequest(socket, 'next', nextRound);
   handleGameRequest(socket, 'round-pen', updateRoundChoice);
   socket.on('leave', () => { void depart(socket, true).catch(reportRoomError); });
@@ -462,13 +495,24 @@ function tickRooms() {
     }
     room.idleSince = 0;
     if (durableRooms && now >= room.nextRefresh && needsRefresh(room) && !roomQueues.has(record.code)) refreshRoom(room);
+    if (game.phase === 'aim' && ready(room)) {
+      if (now >= Math.max(turnDeadline(room), room.timeoutRetryAt ?? 0) &&
+          record.seats.some(connected) && !roomQueues.has(record.code)) {
+        room.timeoutRetryAt = now + 1000;
+        void withRoom(record.code, current => {
+          if (current.record.action !== record.action || current.game.phase !== 'aim' || Date.now() < turnDeadline(current)) return;
+          return saveTurnChange(current, match => match.expireTurn(), Date.now() + TURN_MS);
+        }).catch(reportRoomError);
+      }
+      continue;
+    }
     if (game.phase === 'round') {
       room.roundDue ??= now + ROUND_RESULT_MS;
       const allReady = record.roundReady?.every(Boolean);
-      if (now >= (room.nextAdvanceAttempt ?? (allReady ? 0 : room.roundDue)) && canPlay(room) && !roomQueues.has(record.code)) {
+      if (now >= (room.nextAdvanceAttempt ?? (allReady ? 0 : room.roundDue)) && record.seats.some(connected) && !roomQueues.has(record.code)) {
         room.nextAdvanceAttempt = now + ROUND_RESULT_MS;
         void withRoom(record.code, current => {
-          if (current.record.action === record.action && current.game.phase === 'round' && canPlay(current)) {
+          if (current.record.action === record.action && current.game.phase === 'round' && current.record.seats.some(connected)) {
             return advanceRound(current);
           }
         }).catch(reportRoomError);

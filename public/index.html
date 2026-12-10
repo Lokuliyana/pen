@@ -131,7 +131,7 @@
     </section>
 
     <section id="game" class="screen game" aria-label="Desk arena" hidden>
-      <div id="arena"><div id="aim-readout" class="aim-readout" aria-hidden="true" hidden></div></div>
+      <div id="arena"></div>
       <div class="arena-shade" aria-hidden="true"></div>
       <div class="match-hud">
         <div class="competitor p1" id="left"><span class="team">P1</span><div><strong></strong><span class="loadout"></span></div><b>0</b></div>
@@ -142,8 +142,9 @@
       </div>
       <div class="arena-controls">
         <div class="turn-panel">
-          <p id="status" aria-live="polite"></p>
+          <div class="turn-heading"><p id="status" aria-live="polite"></p><span id="turn-clock" role="timer" hidden></span></div>
           <p id="shot-hint">Drag back from your pen and release.</p>
+          <button class="utility" id="move-pen" type="button" aria-pressed="false" hidden>Move pen</button>
         </div>
         <div class="power"><label for="power">Flick power <output id="power-text">0%</output></label><progress id="power" max="1" value="0"></progress></div>
         <div class="match-actions">
