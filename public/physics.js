@@ -59,20 +59,24 @@ function startingPens(count) {
 
 function dropRelease(types) {
   const heading = Math.random() * 2 * Math.PI;
+  const centerX = (Math.random() - .5) * .40;
+  const centerZ = (Math.random() - .5) * .24;
   return types.map((type, index) => {
-    const angle = heading + index * 2 * Math.PI / types.length;
+    // Uneven spacing, lean, and release heights vary the order and angle of impacts.
+    const angle = heading + index * 2 * Math.PI / types.length + (Math.random() - .5) * .75;
     const x = Math.cos(angle);
     const z = Math.sin(angle);
     const spec = profiles[type];
     const halfLength = spec.length / 2;
-    const tilt = .13 + .10 * Math.random();
-    const lean = angle + (Math.random() - .5) * .70;
+    const tilt = .15 + .15 * Math.random();
+    const lean = angle + (Math.random() - .5) * 1.18;
+    const height = 1.96 + (Math.random() - .5) * .25;
     const radius = halfLength * tilt + .02 + spec.radius * .35;
     // Rotate the long axis toward the desk, with the upper ends leaning away from the bundle.
     const axisX = -Math.cos(lean) * tilt;
     const scale = 1 / Math.sqrt(2 * (1 + axisX));
     return {
-      p: {x: x * radius, y: 1.69 + halfLength + index * .024, z: z * radius},
+      p: {x: centerX + x * radius, y: height + halfLength, z: centerZ + z * radius},
       q: {x: 0, y: Math.sin(lean) * tilt * scale, z: -Math.sqrt(1 - tilt * tilt) * scale, w: (1 + axisX) * scale},
     };
   });
@@ -115,8 +119,8 @@ export class Match {
           .enabledTranslations(true, dropping, true)
           .enabledRotations(dropping, true, dropping)
           .setGravityScale(dropping ? 1 : 0)
-          .setLinearDamping(dropping ? .9 : .66 + spec.damping)
-          .setAngularDamping(dropping ? 1.15 : .9 + spec.spin)
+          .setLinearDamping(dropping ? .42 : .66 + spec.damping)
+          .setAngularDamping(dropping ? .90 : .9 + spec.spin)
           .setCcdEnabled(true)
       );
       this.world.createCollider(
@@ -139,8 +143,8 @@ export class Match {
       this.world.createCollider(
         hull.setDensity(0)
           .setCollisionGroups(dropping ? DROP_PEN : 0)
-          .setFriction(spec.friction)
-          .setRestitution(dropping ? .25 : spec.bounce * .45)
+          .setFriction(dropping ? spec.friction * .45 : spec.friction)
+          .setRestitution(dropping ? .54 : spec.bounce * .45)
           .setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS)
           .setContactForceEventThreshold(1),
         body
@@ -205,6 +209,7 @@ export class Match {
     body.setEnabledTranslations(true, false, true, false);
     body.setEnabledRotations(false, true, false, false);
     body.collider(1).setCollisionGroups(0);
+    body.collider(1).setFriction(spec.friction);
     body.collider(1).setRestitution(spec.bounce * .45);
     body.collider(0).setCollisionGroups(TABLETOP_PEN);
   }

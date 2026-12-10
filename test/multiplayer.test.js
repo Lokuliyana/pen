@@ -1,17 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {DT, Match} from '../physics.js';
+import {DEPTH, DT, Match, WIDTH} from '../physics.js';
 
 const pens = ['classic', 'slim', 'heavy', 'grip'];
 
+function useDropSeed(t, seed) {
+  t.mock.method(Math, 'random', () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  });
+}
+
 test('a vertical release scatters through desk and pen contacts before players can flick', t => {
-  t.mock.method(Math, 'random', () => .82);
+  useDropSeed(t, 119);
   const match = new Match(3, pens, {scatter: true});
   t.after(() => match.dispose());
   const release = match.state();
   assert.equal(release.phase, 'drop');
   assert.ok(release.pens.every(({p, q}) => p.y > 2 &&
-    Math.hypot(p.x, p.z) < .25 && 2 * (q.x * q.y + q.z * q.w) < -.97));
+    Math.hypot(p.x, p.z) < .45 && 2 * (q.x * q.y + q.z * q.w) < -.95));
   assert.equal(match.shot(0, {dx: .4, dz: 0, offset: 0}), false);
   for (let frame = 0; frame < .4 / DT; frame++) match.tick();
   assert.ok(match.state().pens.every(({p}, index) => {
@@ -43,6 +50,29 @@ test('a vertical release scatters through desk and pen contacts before players c
       assert.ok(Math.hypot(pen.p.x - other.p.x, pen.p.z - other.p.z) > .7);
     }
   }
+});
+
+test('consecutive rounds spread the pens on the desk in different layouts', t => {
+  useDropSeed(t, 119);
+  const match = new Match(3, pens, {scatter: true});
+  t.after(() => match.dispose());
+
+  function distancesAfterDrop() {
+    for (let frame = 0; frame < 3 / DT && match.phase === 'drop'; frame++) match.tick();
+    assert.equal(match.phase, 'aim');
+    const {pens: poses} = match.state();
+    assert.ok(poses.every(({p}) => Math.abs(p.x) < WIDTH / 2 && Math.abs(p.z) < DEPTH / 2));
+    return poses.flatMap(({p}, index) =>
+      poses.slice(index + 1).map(({p: other}) => Math.hypot(p.x - other.x, p.z - other.z)));
+  }
+
+  const first = distancesAfterDrop();
+  match.restore({...match.checkpoint(), phase: 'round'});
+  assert.ok(match.next());
+  const second = distancesAfterDrop();
+  assert.equal(match.round, 2);
+  assert.ok(first.some((distance, index) => Math.abs(distance - second[index]) > .25));
+  assert.ok(Math.max(...first, ...second) > 1.9);
 });
 
 test('a restored room replays the release and uses the saved physical landing', t => {
