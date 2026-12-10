@@ -1,6 +1,13 @@
 import {DT, Match} from './physics.js';
 import {ROUND_RESULT_MS} from './arena-config.js';
 
+const rookCounters = {
+  heavy: ['heavy', 'grip'],
+  slim: ['classic', 'heavy'],
+  grip: ['slim', 'classic'],
+  classic: ['heavy', 'grip'],
+};
+
 function physicsFrames(step, render) {
   let frame;
   let previousTime;
@@ -35,12 +42,25 @@ export function createBrowserMatch(data, publish, playSounds) {
   if (data.solo) names[1] = 'Desk Rook';
   let dirty = true;
   let nextRoundTimer;
+  let roundDeadline;
   let nextPens = [];
+  let roundReady = [];
 
   function publishState() {
-    const roundRemainingMs = game.phase === 'round' ? ROUND_RESULT_MS : undefined;
-    publish({...game.state(), ready: true, solo: data.solo, names, roundRemainingMs});
-    if (game.phase === 'round') nextRoundTimer = setTimeout(advance, ROUND_RESULT_MS);
+    const snapshot = {...game.state(), ready: true, solo: data.solo, names};
+    if (game.phase === 'round') {
+      if (nextRoundTimer === undefined) {
+        roundDeadline = performance.now() + ROUND_RESULT_MS;
+        roundReady = names.map((_, index) => Boolean(data.solo && index === 1));
+        nextRoundTimer = setTimeout(advance, ROUND_RESULT_MS);
+      }
+      Object.assign(snapshot, {
+        nextPens: nextPens.slice(),
+        roundReady: roundReady.slice(),
+        roundRemainingMs: Math.max(0, roundDeadline - performance.now()),
+      });
+    }
+    publish(snapshot);
   }
 
   const frames = physicsFrames(now => {
@@ -56,7 +76,13 @@ export function createBrowserMatch(data, publish, playSounds) {
   });
 
   function advance() {
+    if (data.solo && game.phase === 'round') {
+      const rival = nextPens[0] ?? game.types[0];
+      nextPens[1] = rookCounters[rival].find(type => type !== game.types[1]);
+    }
     if (!game.next(nextPens)) return;
+    clearTimeout(nextRoundTimer);
+    nextRoundTimer = undefined;
     nextPens = [];
     dirty = true;
     frames.start();
@@ -67,8 +93,12 @@ export function createBrowserMatch(data, publish, playSounds) {
     shot(data) {
       if (game.shot(game.turn, data)) frames.start();
     },
-    selectPen(player, type) {
-      if (game.phase === 'round' && player < (data.solo ? 1 : names.length)) nextPens[player] = type;
+    chooseRoundPen(player, type, ready = false) {
+      if (game.phase !== 'round' || roundReady[player] !== false || performance.now() >= roundDeadline) return;
+      nextPens[player] = type;
+      roundReady[player] = ready;
+      if (roundReady.every(Boolean)) advance();
+      else publishState();
     },
     next() {
       if (game.phase === 'won') advance();

@@ -30,6 +30,13 @@ function isSettled(body) {
     Math.abs(body.angvel().y) < .22;
 }
 
+function distanceToDeskEdge({x, z}, dx, dz) {
+  return Math.min(
+    dx ? (Math.sign(dx) * WIDTH / 2 - x) / dx : Infinity,
+    dz ? (Math.sign(dz) * DEPTH / 2 - z) / dz : Infinity
+  );
+}
+
 function addDesk(world, layout) {
   const {top, apron, legs, legHeight, legBaseRadius} = deskParts(layout);
   const desk = [top, apron].map(({size, position}) => world.createCollider(
@@ -254,14 +261,32 @@ export class Match {
     this.botDue ||= now + 950;
     if (now < this.botDue) return false;
 
-    const rival = this.pens[0].translation();
+    const opponent = this.pens[0];
+    const rival = opponent.translation();
     const pen = this.pens[1].translation();
-    const dx = rival.x - pen.x;
-    const dz = rival.z - pen.z;
-    const distance = Math.hypot(dx, dz);
-    const angle = Math.atan2(dz, dx) + (Math.random() - .5) * .11;
-    const power = Math.min(1.5, .46 + distance * .25);
+    const q = opponent.rotation();
+    const axisX = 1 - 2 * q.y * q.y;
+    const axisZ = -2 * q.w * q.y;
+    const reach = profiles[this.types[0]].length * .32;
+    let best;
+    // Aiming off-center can send the rival toward a nearer edge.
+    for (const offset of [0, -reach, reach]) {
+      const x = rival.x + axisX * offset - pen.x;
+      const z = rival.z + axisZ * offset - pen.z;
+      const distance = Math.hypot(x, z);
+      if (distance < .01) continue;
+      const dx = x / distance;
+      const dz = z / distance;
+      const ownEdge = distanceToDeskEdge(pen, dx, dz);
+      const rivalEdge = distanceToDeskEdge(rival, dx, dz);
+      const cost = rivalEdge + Math.abs(offset) * 1.15 + Math.max(0, distance + .4 - ownEdge) * 3;
+      if (!best || cost < best.cost) best = {dx, dz, distance, ownEdge, rivalEdge, cost};
+    }
     this.botDue = 0;
+    if (!best) return false;
+    const angle = Math.atan2(best.dz, best.dx) + (Math.random() - .5) * .10;
+    const power = Math.min(MAX_PULL, .57 + best.distance * .26 + best.rivalEdge * .07,
+      Math.max(.24, best.ownEdge * .45));
     return this.shot(1, {dx: Math.cos(angle) * power, dz: Math.sin(angle) * power, offset: 0});
   }
 

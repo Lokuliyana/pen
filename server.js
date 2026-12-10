@@ -60,6 +60,7 @@ function emitState(room, recipients = io.to(room.record.code)) {
     action: record.action,
     roundRemainingMs: game.phase === 'round' ? Math.max(0, room.roundDue - now) : undefined,
     nextPens: game.phase === 'round' ? record.nextPens : undefined,
+    roundReady: game.phase === 'round' ? record.roundReady : undefined,
     ready: ready(room),
     names: Array.from({length: record.count}, (_, index) => record.seats[index]?.name ?? ''),
     connected: record.seats.map(connected),
@@ -331,19 +332,26 @@ async function advanceRound(room) {
   const nextGame = matchFrom(game.checkpoint());
   nextGame.next(record.nextPens);
   const checkpoint = openingCheckpoint(nextGame);
-  emitState(await commit(room, {checkpoint, action: record.action + 1, playAt: Date.now() + 150, flick: null, nextPens: undefined}));
+  emitState(await commit(room, {
+    checkpoint, action: record.action + 1, playAt: Date.now() + 150, flick: null,
+    nextPens: undefined, roundReady: undefined,
+  }));
 }
 
-async function selectRoundPen(socket, data) {
+async function updateRoundChoice(socket, data) {
   if (!socket.data.code || typeof data.pen !== 'string' || validPen(data.pen) !== data.pen) return false;
   return withRoom(socket.data.code, async room => {
     const {record, game} = room;
     const player = currentPlayer(socket, room);
     if (player < 0 || game.phase !== 'round' || data.action !== record.action || Date.now() >= room.roundDue) return false;
+    const roundReady = (record.roundReady ?? record.seats.map(() => false)).slice();
+    if (roundReady[player]) return false;
     const pens = (record.nextPens ?? game.types).slice();
-    if (pens[player] === data.pen) return true;
+    const ready = data.ready === true;
+    if (!ready && pens[player] === data.pen) return true;
     pens[player] = data.pen;
-    emitState(await commit(room, {nextPens: pens}));
+    roundReady[player] = ready;
+    emitState(await commit(room, {nextPens: pens, roundReady}));
     return true;
   });
 }
@@ -418,7 +426,7 @@ io.on('connection', socket => {
   });
   handleGameRequest(socket, 'shot', submitShot);
   handleGameRequest(socket, 'next', nextRound);
-  handleGameRequest(socket, 'round-pen', selectRoundPen);
+  handleGameRequest(socket, 'round-pen', updateRoundChoice);
   socket.on('leave', () => { void depart(socket, true).catch(reportRoomError); });
   socket.on('disconnect', () => { void depart(socket, false).catch(reportRoomError); });
 });
@@ -456,7 +464,8 @@ function tickRooms() {
     if (durableRooms && now >= room.nextRefresh && needsRefresh(room) && !roomQueues.has(record.code)) refreshRoom(room);
     if (game.phase === 'round') {
       room.roundDue ??= now + ROUND_RESULT_MS;
-      if (now >= (room.nextAdvanceAttempt ?? room.roundDue) && canPlay(room) && !roomQueues.has(record.code)) {
+      const allReady = record.roundReady?.every(Boolean);
+      if (now >= (room.nextAdvanceAttempt ?? (allReady ? 0 : room.roundDue)) && canPlay(room) && !roomQueues.has(record.code)) {
         room.nextAdvanceAttempt = now + ROUND_RESULT_MS;
         void withRoom(record.code, current => {
           if (current.record.action === record.action && current.game.phase === 'round' && canPlay(current)) {

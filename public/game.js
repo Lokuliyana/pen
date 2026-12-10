@@ -175,21 +175,25 @@ function setGarageAction() {
 
 get('player-count').addEventListener('change', setGarageAction);
 
+function penIcon() {
+  const silhouette = document.createElement('span');
+  silhouette.className = 'pen-icon';
+  silhouette.setAttribute('aria-hidden', 'true');
+  return silhouette;
+}
+
 for (const [type, pen] of Object.entries(roster)) {
   const button = document.createElement('button');
   button.type = 'button';
   button.dataset.pen = type;
   button.style.setProperty('--choice', pen.color);
-  const silhouette = document.createElement('span');
-  silhouette.className = 'pen-icon';
-  silhouette.setAttribute('aria-hidden', 'true');
   const content = document.createElement('span');
   const name = document.createElement('strong');
   name.textContent = pen.name;
   const style = document.createElement('small');
   style.textContent = pen.style;
   content.append(name, style);
-  button.append(silhouette, content);
+  button.append(penIcon(), content);
   button.onclick = () => select(type);
   get('pen-roster').append(button);
 }
@@ -462,10 +466,55 @@ function clearRoundTimer() {
 
 function updateRoundCountdown() {
   const seconds = Math.max(0, Math.ceil((roundDeadline - performance.now()) / 1000));
-  get('round-countdown').textContent = seconds ? 'Next round in ' + seconds + 's' : 'Starting next round…';
-  for (const select of get('round-pens').querySelectorAll('select')) {
-    select.disabled = !seconds || select.dataset.saving === 'true' || (session.code && !socket.connected);
+  const countdown = get('round-countdown');
+  const countText = seconds ? 'Next round in ' + seconds + 's' : 'Starting next round…';
+  if (countdown.textContent !== countText) countdown.textContent = countText;
+  for (const group of get('round-pens').children) {
+    const player = Number(group.dataset.player);
+    const ready = Boolean(state.roundReady?.[player]);
+    const disabled = !seconds || ready || Boolean(group.dataset.pending) || (session.code && !socket.connected);
+    for (const card of group.querySelectorAll('[data-pen]')) {
+      card.disabled = disabled;
+    }
+    const button = group.querySelector('.round-ready');
+    button.disabled = disabled;
+    const text = ready ? '✓ Ready' : 'Ready';
+    if (button.textContent !== text) button.textContent = text;
   }
+}
+
+function syncRoundChoices() {
+  const status = get('round-ready-status');
+  const ready = state.roundReady?.filter(Boolean).length ?? 0;
+  const readyText = state.solo ? 'Desk Rook is ready' : ready + ' of ' + state.types.length + ' ready';
+  if (status.textContent !== readyText) status.textContent = readyText;
+  for (const group of get('round-pens').children) {
+    const player = Number(group.dataset.player);
+    const selected = group.dataset.pending || state.nextPens?.[player] || state.types[player];
+    for (const card of group.querySelectorAll('[data-pen]')) {
+      card.setAttribute('aria-pressed', String(card.dataset.pen === selected));
+    }
+  }
+  updateRoundCountdown();
+}
+
+function chooseRoundPen(group, type, ready) {
+  if (state?.phase !== 'round' || performance.now() >= roundDeadline || group.dataset.pending) return;
+  const player = Number(group.dataset.player);
+  if (browserMatch) {
+    browserMatch.chooseRoundPen(player, type, ready);
+    return;
+  }
+  const action = state.action;
+  const match = session;
+  group.dataset.pending = type;
+  syncRoundChoices();
+  requestGame('round-pen', {action, pen: type, ready}, 2500, (error, accepted) => {
+    if (session !== match || state?.phase !== 'round' || state.action !== action) return;
+    delete group.dataset.pending;
+    syncRoundChoices();
+    if (error || !accepted) notify(ready ? 'Ready could not be saved.' : 'The pen change could not be saved.');
+  });
 }
 
 function showRoundPens(next) {
@@ -476,32 +525,36 @@ function showRoundPens(next) {
 
   const players = session.local ? next.names.map((_, player) => player) : [session.player];
   for (const player of players) {
-    const label = document.createElement('label');
-    const select = document.createElement('select');
-    select.dataset.player = player;
-    for (const type of types) select.add(new Option(roster[type].name, type));
-    select.value = next.nextPens?.[player] ?? next.types[player];
-    label.append(session.local ? next.names[player] + '’s next pen' : 'Your next pen', select);
-    options.append(label);
+    const group = document.createElement('div');
+    group.dataset.player = player;
+    group.className = 'round-pen-group';
+    const title = document.createElement('strong');
+    title.textContent = session.local ? next.names[player] + '’s next pen' : 'Your next pen';
+    const heading = document.createElement('div');
+    heading.className = 'round-pen-heading';
+    const ready = document.createElement('button');
+    ready.type = 'button';
+    ready.className = 'round-ready';
+    ready.textContent = 'Ready';
+    if (session.local) ready.setAttribute('aria-label', next.names[player] + ' ready');
+    ready.onclick = () => chooseRoundPen(group, state.nextPens?.[player] ?? state.types[player], true);
+    heading.append(title, ready);
 
-    select.onchange = () => {
-      if (state?.phase !== 'round' || performance.now() >= roundDeadline) return;
-      if (browserMatch) {
-        browserMatch.selectPen(player, select.value);
-        return;
-      }
-      const action = state.action;
-      const match = session;
-      select.dataset.saving = 'true';
-      updateRoundCountdown();
-      requestGame('round-pen', {action, pen: select.value}, 2500, (error, accepted) => {
-        if (session !== match || state?.phase !== 'round' || state.action !== action) return;
-        select.dataset.saving = 'false';
-        select.value = state.nextPens?.[player] ?? state.types[player];
-        updateRoundCountdown();
-        if (error || !accepted) notify('The pen change could not be saved.');
-      });
-    };
+    const cards = document.createElement('div');
+    cards.className = 'round-pen-cards';
+    cards.setAttribute('role', 'group');
+    cards.setAttribute('aria-label', title.textContent);
+    for (const [type, pen] of Object.entries(roster)) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.dataset.pen = type;
+      card.style.setProperty('--choice', pen.color);
+      card.append(penIcon(), pen.name);
+      card.onclick = () => chooseRoundPen(group, type, false);
+      cards.append(card);
+    }
+    group.append(heading, cards);
+    options.append(group);
   }
 }
 
@@ -519,6 +572,7 @@ function showResult(next, previous) {
   get('result-description').textContent = done ? winnerName + ' takes the duel.' :
     winnerName ? '' : 'All pens fell. No point awarded.';
   get('round-countdown').hidden = done;
+  get('round-ready-status').hidden = done;
   if (done) get('round-pens').hidden = true;
   else showRoundPens(next);
   get('result-score').textContent = next.score.join('  /  ');
@@ -604,14 +658,8 @@ function receiveState(next) {
     get('next').disabled = rematchPending || !playersConnected();
     if (next.phase === 'round' && Number.isFinite(next.roundRemainingMs)) {
       roundDeadline = performance.now() + next.roundRemainingMs;
-      updateRoundCountdown();
+      syncRoundChoices();
       roundTimer ??= setInterval(updateRoundCountdown, 200);
-      if (session.code) {
-        for (const select of get('round-pens').querySelectorAll('select:not([data-saving="true"])')) {
-          const player = Number(select.dataset.player);
-          select.value = next.nextPens?.[player] ?? next.types[player];
-        }
-      }
     }
   } else {
     get('result').hidden = true;
