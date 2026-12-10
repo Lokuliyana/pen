@@ -14,6 +14,8 @@ const roomInputBoxes = [...get('room-input-boxes').children];
 const socket = io(GAME_SERVER_URL, GAME_SOCKET_OPTIONS);
 const requestGame = gameRequests(socket);
 const controls = get('instructions');
+const leaveConfirmation = get('leave-confirmation');
+const cancelDrag = get('cancel-drag');
 const cameraPicker = get('camera-views');
 const cameraButtons = [...cameraPicker.querySelectorAll('[data-camera-view]')];
 const defaultCameraButton = cameraButtons.find(button => button.dataset.cameraView === DEFAULT_CAMERA_VIEW);
@@ -260,6 +262,9 @@ function openGarage(nextMode, nextSeat = 0, chooseDesk = nextMode !== 'join' && 
   show('garage');
   get('mode-label').textContent = gameModes[mode] + (local && !deskStep ? ' / Player ' + (seat + 1) : '');
   get('garage-heading').textContent = deskStep ? 'Choose the table' : 'Choose your pen';
+  get('setup-hint').textContent = deskStep
+    ? 'Use the selected table or change it before continuing.'
+    : local ? 'Player ' + (seat + 1) + ', pick a pen or keep the one selected.' : 'Pick a pen or keep the one selected.';
   const back = local && seat ? 'Player ' + seat : !deskStep && mode !== 'join' && (!rematch || session.player === 0)
     ? 'Table' : rematch ? 'Results' : mode === 'create' || mode === 'join' ? 'Online room' : 'Main menu';
   get('garage-back').textContent = '← ' + back;
@@ -294,12 +299,12 @@ function openGarage(nextMode, nextSeat = 0, chooseDesk = nextMode !== 'join' && 
 }
 
 function setGarageAction() {
-  if (deskStep) return setReadyLabel('Choose pen');
+  if (deskStep) return setReadyLabel('Continue to pens');
   const nextSeat = (mode === 'local' && seat + 1 < selectedPlayerCount()) ||
     (mode === 'rematch' && session.local && seat + 1 < state.types.length);
-  setReadyLabel(nextSeat ? 'Lock in / Player ' + (seat + 2) :
+  setReadyLabel(nextSeat ? 'Continue to Player ' + (seat + 2) :
     mode === 'join' ? 'Join match' : mode === 'create' ? 'Open room' :
-      mode === 'rematch' ? 'Ready for rematch' : 'Enter arena');
+      mode === 'rematch' ? 'Ready for rematch' : 'Start match');
 }
 
 function deskChoice() {
@@ -472,6 +477,7 @@ function startBrowserMatch(simulation, data, saved) {
 }
 
 function leaveMatch(destination = 'title', message, {notifyRoom = true} = {}) {
+  if (leaveConfirmation.open) leaveConfirmation.close();
   sound.clear();
   if (notifyRoom && session?.code && socket.connected) socket.emit('leave');
   if (session?.code || reconnecting) {
@@ -509,6 +515,15 @@ function leaveMatch(destination = 'title', message, {notifyRoom = true} = {}) {
   clearAim();
   show(destination);
   if (message) notify(message);
+}
+
+function confirmLeave() {
+  if (!session) return leaveMatch();
+  clearAim();
+  get('leave-description').textContent = session.code && !session.spectator
+    ? 'Leaving closes the room for everyone.' : session.spectator
+      ? 'You’ll return to the main menu.' : 'Leaving ends this match.';
+  leaveConfirmation.showModal();
 }
 
 function setPower(value, dx = 0, dz = 0, grab) {
@@ -554,11 +569,13 @@ function canAim() {
   return session && !session.spectator && !onlineFlick && !placementPending && state?.ready && state.phase === 'aim' &&
     (!session.code || playersConnected()) &&
     (turnDeadline === undefined || performance.now() < turnDeadline) &&
-    !arena?.cameraMoving && !controls.open && !cameraPicker.open && (session.local || state.turn === session.player);
+    !arena?.cameraMoving && !controls.open && !cameraPicker.open && !leaveConfirmation.open &&
+    (session.local || state.turn === session.player);
 }
 
 function updateArenaPointer() {
-  get('cancel-drag').hidden = !drag;
+  cancelDrag.hidden = !(drag || keyboardAim);
+  get('help').hidden = !cancelDrag.hidden;
   const arenaControl = get('arena').dataset;
   const control = drag ? 'drag' :
     canAim() ? (placementMode ? 'place' : 'aim') : '';
@@ -676,7 +693,7 @@ function showFlickPreview(flick, shot) {
 
 function finishDrag(event) {
   if (drag?.pointer !== event.pointerId) return;
-  const cancel = get('cancel-drag').getBoundingClientRect();
+  const cancel = cancelDrag.getBoundingClientRect();
   if (event.clientX >= cancel.left && event.clientX <= cancel.right &&
       event.clientY >= cancel.top && event.clientY <= cancel.bottom) {
     clearAim();
@@ -759,7 +776,7 @@ function updateRoundCountdown() {
     }
     const button = group.querySelector('.round-ready');
     button.disabled = disabled;
-    const text = ready ? '✓ Ready' : 'Ready';
+    const text = ready ? '✓ Ready' : session.local ? 'Ready' : 'Ready for next round';
     if (button.textContent !== text) button.textContent = text;
   }
 }
@@ -816,10 +833,10 @@ function showRoundPens(next) {
     const ready = document.createElement('button');
     ready.type = 'button';
     ready.className = 'round-ready';
-    ready.textContent = 'Ready';
+    ready.textContent = session.local ? 'Ready' : 'Ready for next round';
     if (session.local) ready.setAttribute('aria-label', next.names[player] + ' ready');
     ready.onclick = () => chooseRoundPen(group, state.nextPens?.[player] ?? state.types[player], true);
-    heading.append(title, ready);
+    heading.append(title);
 
     const cards = document.createElement('div');
     cards.className = 'round-pen-cards';
@@ -834,7 +851,7 @@ function showRoundPens(next) {
       card.onclick = () => chooseRoundPen(group, type, false);
       cards.append(card);
     }
-    group.append(heading, cards);
+    group.append(heading, cards, ready);
     options.append(group);
   }
 }
@@ -859,6 +876,7 @@ function showResult(next, previous) {
   get('result-score').textContent = next.score.join('  /  ');
   get('result').style.setProperty('--winner', teamInk[winner] ?? teamInk[0]);
   get('next').hidden = !done || Boolean(session.spectator);
+  get('result-exit').hidden = !done;
   get('rematch-status').hidden = !done || Boolean(session.spectator) || !session.code;
   get('next').disabled = false;
   rematchPending = false;
@@ -1174,7 +1192,7 @@ for (const button of document.querySelectorAll('[data-mode]')) {
   };
 }
 for (const button of document.querySelectorAll('[data-back]')) button.onclick = () => show(button.dataset.back);
-get('home').onclick = () => leaveMatch();
+get('home').onclick = confirmLeave;
 get('create-room').onclick = () => openGarage('create');
 
 function renderRoomInput() {
@@ -1265,7 +1283,10 @@ get('sound').onclick = async () => {
     void sound.play('tap');
   }
 };
-get('exit').onclick = get('result-exit').onclick = () => leaveMatch();
+get('exit').onclick = get('result-exit').onclick = confirmLeave;
+get('keep-playing').onclick = () => leaveConfirmation.close();
+get('confirm-leave').onclick = () => leaveMatch();
+leaveConfirmation.addEventListener('close', updateArenaPointer);
 get('next').onclick = () => {
   if (!session || session.spectator || get('next').disabled || state?.phase !== 'won') return;
   const chooseDesk = !session.code || session.player === 0;
@@ -1287,8 +1308,7 @@ get('camera').onclick = () => {
   cameraPicker.showModal();
   cameraButtons.find(button => button.getAttribute('aria-pressed') === 'true').focus();
 };
-get('cancel-drag').addEventListener('pointerdown', clearAim);
-get('cancel-drag').onclick = clearAim;
+cancelDrag.onclick = clearAim;
 cameraPicker.addEventListener('close', () => get('camera').setAttribute('aria-expanded', 'false'));
 for (const button of cameraButtons) {
   button.onclick = () => {
@@ -1329,14 +1349,16 @@ document.addEventListener('keydown', event => {
     clearAim();
     return;
   }
-  if (event.key === 'Escape' && !controls.open && !cameraPicker.open && !document.fullscreenElement && currentScreen === 'game') {
+  if (event.key === 'Escape' && !controls.open && !cameraPicker.open && !leaveConfirmation.open &&
+      !document.fullscreenElement && currentScreen === 'game') {
     if (placementMode) {
       clearAim();
       placementMode = false;
       refreshHud(state);
       return;
     }
-    leaveMatch();
+    event.preventDefault();
+    confirmLeave();
     return;
   }
   if (!canAim() || drag || event.target.closest('input, dialog') ||
@@ -1366,6 +1388,7 @@ document.addEventListener('keydown', event => {
     return;
   }
   setPower(keyboardAim.power);
+  updateArenaPointer();
   arena.aim(dx, dz, state.turn);
   shareAim(dx, dz);
 });

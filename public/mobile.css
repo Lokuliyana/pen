@@ -16,6 +16,7 @@
   font-size: 13px;
 }
 .chrome-actions { gap: 4px; }
+.chrome-control { min-width: 89px; }
 .chrome .utility {
   min-height: 44px;
   padding: 0 8px;
@@ -98,9 +99,10 @@ input:not([type=radio]) { min-height: 48px; font-size: 16px; border-radius: 5px;
   letter-spacing: .05em;
   text-align: right;
 }
+.setup-hint { grid-row: 2; margin-bottom: 10px; }
 .garage-stage { display: contents; }
 .showcase {
-  grid-row: 2;
+  grid-row: 3;
   min-height: clamp(152px, 26svh, 245px);
   border: 5px solid #fff6e2;
   border-radius: 2px;
@@ -129,7 +131,7 @@ input:not([type=radio]) { min-height: 48px; font-size: 16px; border-radius: 5px;
   border-top: 1px solid #8c5c353d;
 }
 .roster {
-  grid-row: 3;
+  grid-row: 4;
   gap: 5px;
   margin: 9px 0 10px;
 }
@@ -151,7 +153,7 @@ input:not([type=radio]) { min-height: 48px; font-size: 16px; border-radius: 5px;
 .roster strong { font-size: clamp(.66rem, 2.8vw, .79rem); }
 .roster small { display: none; }
 .pen-details {
-  grid-row: 4;
+  grid-row: 5;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(112px, .95fr);
   align-items: center;
@@ -169,16 +171,24 @@ input:not([type=radio]) { min-height: 48px; font-size: 16px; border-radius: 5px;
 .stats { gap: 8px; }
 .stat { grid-template-columns: 7ch minmax(0, 1fr) 2ch; gap: 4px; font-size: 9px; }
 .garage-controls {
-  grid-row: 6;
+  grid-row: 7;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 11px 12px;
   margin-top: 13px;
 }
-.desk-setup, .room-settings { grid-row: 5; }
+.desk-setup, .room-settings { grid-row: 6; }
 .player-config { width: 100%; }
 .match-length label span { min-width: clamp(38px, 11.3vw, 48px); min-height: 48px; border-radius: 5px; }
-.garage-controls .primary { grid-column: 1 / -1; width: 100%; margin: 0; }
+.setup-actions {
+  grid-row: 8; position: sticky; bottom: 0; z-index: 4; display: grid; gap: 4px;
+  margin: 10px calc(-1 * var(--phone-right)) 0 calc(-1 * var(--phone-left));
+  padding: 8px var(--phone-right) var(--phone-bottom) var(--phone-left);
+  background: #fff8e9; box-shadow: 0 -3px 12px #684d2820;
+}
+.setup-actions .primary { width: 100%; }
+.setup-actions #watch { justify-self: center; }
+.setup-actions #setup-error { margin: 0 0 4px; }
 
 .game {
   display: grid;
@@ -190,7 +200,6 @@ input:not([type=radio]) { min-height: 48px; font-size: 16px; border-radius: 5px;
 }
 #arena, .arena-shade { grid-area: arena; }
 #arena { position: relative; overflow: hidden; }
-#cancel-drag { bottom: 16px; }
 .arena-shade { inset: 0; }
 .match-hud {
   position: relative;

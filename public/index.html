@@ -48,7 +48,10 @@
       <button class="brand" id="home" type="button" aria-label="Pen Fight title screen"><span aria-hidden="true">▰</span> PEN FIGHT</button>
       <div class="chrome-actions">
         <button class="utility" id="sound" aria-pressed="true">Sound on</button>
-        <button class="utility" id="help">How to play <span aria-hidden="true">↗</span></button>
+        <div class="chrome-control">
+          <button class="utility" id="help">How to play <span aria-hidden="true">↗</span></button>
+          <button type="button" class="utility" id="cancel-drag" hidden>Cancel aim</button>
+        </div>
       </div>
     </header>
 
@@ -60,7 +63,7 @@
         <p class="tagline">Last pen on the desk wins.</p>
         <nav class="title-menu" aria-label="Game modes">
           <button class="action primary" data-mode="solo"><span>Play solo</span><span aria-hidden="true">↗</span></button>
-          <button class="action" data-mode="local"><span>Local versus</span><span aria-hidden="true">↗</span></button>
+          <button class="action" data-mode="local"><span>Versus on this device</span><span aria-hidden="true">↗</span></button>
           <button class="action" data-mode="online"><span>Online room</span><span aria-hidden="true">↗</span></button>
         </nav>
       </div>
@@ -92,6 +95,7 @@
         <button id="garage-back" class="utility back">← Main menu</button>
         <div><p class="eyebrow" id="mode-label"></p><h2 id="garage-heading">Choose your pen</h2></div>
       </div>
+      <p id="setup-hint" class="setup-hint"></p>
       <div class="garage-stage" id="garage-stage">
         <div class="showcase">
           <div id="preview" aria-label="Interactive 3D pen preview"></div>
@@ -145,14 +149,16 @@
             <label><input type="radio" name="players" value="4"><span>4</span></label>
           </div>
         </fieldset>
-        <button class="utility" id="watch" hidden><span>Watch match</span> ↗</button>
-        <button class="action primary" id="ready">Lock in <span aria-hidden="true">↗</span></button>
       </div>
-      <p id="setup-error" class="notice" role="alert" hidden></p>
+      <div class="setup-actions">
+        <p id="setup-error" class="notice" role="alert" hidden></p>
+        <button class="action primary" id="ready">Continue <span aria-hidden="true">↗</span></button>
+        <button class="utility" id="watch" hidden>Watch match</button>
+      </div>
     </section>
 
     <section id="game" class="screen game" aria-label="Desk arena" hidden>
-      <div id="arena"><button type="button" class="utility" id="cancel-drag" hidden>Cancel aim</button></div>
+      <div id="arena"></div>
       <div class="arena-shade" aria-hidden="true"></div>
       <div class="match-hud">
         <div class="competitor p1" id="left"><span class="team">P1</span><div><span class="player-name-line"><strong></strong><span id="turn-clock" role="progressbar" aria-label="Turn time remaining" hidden></span></span><span class="loadout"></span></div><b>0</b></div>
@@ -190,13 +196,23 @@
           <div id="round-pens" class="round-pens" role="group" aria-label="Pens for the next round" hidden></div>
           <p id="rematch-status" role="status" hidden></p>
           <button class="action primary" id="next" hidden>Rematch <span aria-hidden="true">↗</span></button>
-          <button class="utility" id="result-exit">Leave match</button>
+          <button class="utility" id="result-exit" hidden>Leave match</button>
         </div>
       </div>
     </section>
 
     <p id="reconnecting" class="notification" role="status" hidden>Reconnecting to your room…</p>
     <p id="notification" class="notification" role="status" hidden></p>
+    <dialog id="leave-confirmation" aria-labelledby="leave-heading" aria-describedby="leave-description">
+      <div class="dialog-content">
+        <h2 id="leave-heading">Leave match?</h2>
+        <p id="leave-description"></p>
+        <div class="leave-actions">
+          <button type="button" id="keep-playing" class="action primary" autofocus>Keep playing <span aria-hidden="true">↗</span></button>
+          <button type="button" id="confirm-leave" class="utility">Leave match</button>
+        </div>
+      </div>
+    </dialog>
     <dialog id="camera-views" aria-labelledby="camera-heading">
       <div class="dialog-content">
         <form method="dialog"><button class="utility close" aria-label="Close camera views">×</button></form>
@@ -217,7 +233,7 @@
         <button class="utility close" id="close-help" aria-label="Close controls">×</button>
         <p class="eyebrow"><span></span> THE CONTROLS</p><h2>Make it flick.</h2>
         <dl>
-          <div><dt>01 / Aim</dt><dd>Grab your highlighted pen and drag back. Press Escape or use Cancel aim to put it back.</dd></div>
+          <div><dt>01 / Aim</dt><dd>Grab your highlighted pen and drag back. Release over Cancel aim in the top bar or press Escape to put it back.</dd></div>
           <div><dt>02 / Shoot</dt><dd>Release to flick. Pull farther for power or grab near either end to add spin.</dd></div>
           <div><dt>03 / Score</dt><dd>Knock the other pens off the desk. The last pen left scores. If all pens fall, the round is a draw.</dd></div>
         </dl>
