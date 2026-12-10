@@ -499,7 +499,7 @@ function showFlickPreview(flick, shot) {
   void browserSimulation?.then(simulation => {
     if (onlineFlick !== flick || state.turn !== flick.turn) return;
     flick.stop = simulation?.previewFlick(initialState, shot, next => {
-      arena.update(next, player);
+      arena.update(next, player, {smoothMotion: false});
       refreshHud(next);
     });
   });
@@ -749,7 +749,9 @@ function receiveState(next) {
   if (onlineFlick && (next.turn !== onlineFlick.turn || ['round', 'won', 'drop'].includes(next.phase) || reconnecting)) {
     clearOnlineFlick();
   }
-  if (!onlineFlick?.stop) arena.update(next, session.local || session.spectator ? next.turn : session.player);
+  if (!onlineFlick?.stop) {
+    arena.update(next, session.local || session.spectator ? next.turn : session.player, {smoothMotion: !browserMatch});
+  }
   refreshHud(next);
   get('lobby').hidden = next.ready || Boolean(session.spectator);
   if (!next.ready && !session.spectator) {

@@ -12,6 +12,7 @@ export const DEPTH = DESK_DEPTH;
 export const LENGTH = 1.35;
 
 const STOP = {x: 0, y: 0, z: 0};
+const NO_ROTATION = {x: 0, y: 0, z: 0, w: 1};
 const TABLE_HEIGHT = .11;
 const QUIET_SECONDS = .28;
 const MAX_SHOT_SECONDS = 4.5;
@@ -35,6 +36,19 @@ function distanceToDeskEdge({x, z}, dx, dz) {
     dx ? (Math.sign(dx) * WIDTH / 2 - x) / dx : Infinity,
     dz ? (Math.sign(dz) * DEPTH / 2 - z) / dz : Infinity
   );
+}
+
+function penInertia({length, mass, radius}) {
+  // Keep the original weight and spin as the collision surface changes.
+  const r = .11 + radius * .3;
+  const shaft = length - 2 * r;
+  const shaftMass = mass * shaft / (shaft + 4 * r / 3);
+  const tipsMass = mass - shaftMass;
+  const radial = r * r;
+  const along = shaftMass * radial / 2 + tipsMass * .4 * radial;
+  const across = shaftMass * (shaft * shaft / 12 + radial / 4) +
+    tipsMass * (.4 * radial + shaft * shaft / 4 + 3 * shaft * r / 8);
+  return {x: along, y: across, z: across};
 }
 
 function addDesk(world, layout) {
@@ -117,12 +131,16 @@ export class Match {
       const position = release?.[index].p ?? {x, y: TABLE_HEIGHT, z};
       const rotation = release?.[index].q ?? {x: 0, y: Math.sin(angle / 2), z: 0, w: Math.cos(angle / 2)};
       const spec = profiles[type];
-      // Give every pen a slightly wider contact surface on the same plane.
-      const contactRadius = .11 + spec.radius * .3;
+      const {vertices, height} = penHulls[type];
+      const tabletop = vertices
+        ? R.ColliderDesc.convexHull(vertices).setTranslation(0, height - TABLE_HEIGHT, 0)
+        : R.ColliderDesc.capsule(spec.length / 2 - spec.radius, spec.radius)
+          .setRotation({x: 0, y: 0, z: Math.SQRT1_2, w: Math.SQRT1_2});
       const body = this.world.createRigidBody(
         R.RigidBodyDesc.dynamic()
           .setTranslation(position.x, position.y, position.z)
           .setRotation(rotation)
+          .setAdditionalMassProperties(spec.mass, STOP, penInertia(spec), NO_ROTATION)
           .enabledTranslations(true, dropping, true)
           .enabledRotations(dropping, true, dropping)
           .setGravityScale(dropping ? 1 : 0)
@@ -131,9 +149,7 @@ export class Match {
           .setCcdEnabled(true)
       );
       this.world.createCollider(
-        R.ColliderDesc.capsule(spec.length / 2 - contactRadius, contactRadius)
-          .setRotation({x: 0, y: 0, z: Math.SQRT1_2, w: Math.SQRT1_2})
-          .setMass(spec.mass)
+        tabletop.setDensity(0)
           .setFriction(.15)
           .setCollisionGroups(dropping ? 0 : TABLETOP_PEN)
           .setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS)
@@ -141,7 +157,6 @@ export class Match {
           .setRestitution(spec.bounce + .16),
         body
       );
-      const {vertices} = penHulls[type];
       const fallbackRadius = spec.radius + HULL_PADDING;
       const hull = vertices
         ? R.ColliderDesc.roundConvexHull(vertices, HULL_PADDING)
@@ -156,6 +171,7 @@ export class Match {
           .setContactForceEventThreshold(1),
         body
       );
+      body.recomputeMassPropertiesFromColliders();
       return body;
     });
     this.turn = (this.round - 1) % this.types.length;
@@ -318,14 +334,14 @@ export class Match {
 
     this.world.propagateModifiedBodyPositionsToColliders();
     const collider = body.collider(0);
-    const position = {x, y: TABLE_HEIGHT, z};
+    const position = {x, y: collider.translation().y, z};
     const rotation = collider.rotation();
     for (const [index, rival] of this.pens.entries()) {
       if (index === player || this.fallen[index]) continue;
       const other = rival.collider(0);
       if (collider.shape.contactShape(position, rotation, other.shape, other.translation(), other.rotation(), .01)) return false;
     }
-    body.setTranslation(position, false);
+    body.setTranslation({x, y: TABLE_HEIGHT, z}, false);
     this.canPlace = false;
     return true;
   }

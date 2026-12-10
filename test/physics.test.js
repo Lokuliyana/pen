@@ -21,6 +21,11 @@ test('a pen falling off the desk scores promptly when its rival stays put', () =
 test('a clean flick pushes a lighter pen off the desk without hopping over it', () => {
   const match = new Match(3, ['classic', 'slim']);
   try {
+    const acrossDesk = {x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2};
+    for (const [index, pen] of match.pens.entries()) {
+      pen.setTranslation({...pen.translation(), x: index ? 2 : -.5, z: 0}, false);
+      pen.setRotation(acrossDesk, false);
+    }
     const startingHeights = match.pens.map(pen => pen.translation().y);
     const soundEvents = [];
     assert.equal(match.shot(0, {dx: 1.5, dz: 0, offset: 0}), true);
@@ -42,6 +47,26 @@ test('a clean flick pushes a lighter pen off the desk without hopping over it', 
   } finally {
     match.dispose();
   }
+});
+
+test('a flick that passes with a visible gap leaves the other pen still', t => {
+  const match = new Match(3, ['classic', 'slim']);
+  t.after(() => match.dispose());
+  const straight = {x: 0, y: 0, z: 0, w: 1};
+  const [shooter, rival] = match.pens;
+  shooter.setTranslation({...shooter.translation(), x: -2, z: 0}, false);
+  rival.setTranslation({...rival.translation(), x: 0, z: .21}, false);
+  shooter.setRotation(straight, false);
+  rival.setRotation(straight, false);
+  const original = rival.translation();
+  assert.ok(match.shot(0, {dx: 1.3, dz: 0, offset: 0}));
+  let passed = false;
+  for (let tick = 0; tick < 360 && match.phase === 'moving'; tick++) {
+    match.tick();
+    passed ||= shooter.translation().x > original.x;
+    assert.deepEqual(rival.translation(), original);
+  }
+  assert.ok(passed);
 });
 
 test('the heavy pen holds its ground under the same flick that knocks slim off', () => {

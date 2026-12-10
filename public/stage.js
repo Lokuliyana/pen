@@ -479,6 +479,7 @@ export function createArena(host, input) {
   const guide = createAimGuide(scene);
   const cameraRig = createCameraRig(camera, portraitWall);
   let state;
+  let interpolateMotion = true;
   let rerenderPositions = true;
   let previousFrame;
   let remoteAim;
@@ -505,7 +506,7 @@ export function createArena(host, input) {
       if (shadowsChanged) stage.updateShadows();
       return cameraMoving;
     }
-    const interpolate = !rerenderPositions && (state.phase === 'moving' || state.phase === 'drop');
+    const interpolate = !rerenderPositions && (state.phase === 'drop' || (state.phase === 'moving' && interpolateMotion));
     const positionBlend = 1 - Math.pow(.58, elapsed / 16.7);
     const rotationBlend = 1 - Math.pow(.52, elapsed / 16.7);
     let pensMoving = false;
@@ -548,9 +549,10 @@ export function createArena(host, input) {
   matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', stage.requestRender);
   return {
     canvas,
-    update(next, perspectivePlayer, {keepCamera = false} = {}) {
+    update(next, perspectivePlayer, {keepCamera = false, smoothMotion = true} = {}) {
       if (!keepCamera) cameraRig.track(next, perspectivePlayer);
       if (!state || state.round !== next.round || state.ready !== next.ready || state.phase !== next.phase) rerenderPositions = true;
+      interpolateMotion = smoothMotion;
       state = next;
       stage.requestRender();
       pawns.forEach((pawn, index) => {
