@@ -402,10 +402,10 @@ function createAimGuide(scene, host, camera) {
   const anchor = new THREE.Vector3();
   const projected = new THREE.Vector3();
   const overlay = {toneMapped: false, depthTest: false, depthWrite: false};
-  const ink = new THREE.MeshBasicMaterial({color: teams[0], ...overlay});
-  const paper = new THREE.MeshBasicMaterial({color: 0xfff6e1, ...overlay});
+  const colors = [0x61d7ff, 0xff8386, 0x59e5ae, 0xd9adff];
+  const ink = new THREE.MeshBasicMaterial({color: colors[0], ...overlay});
+  const dark = new THREE.MeshBasicMaterial({color: 0x192638, ...overlay});
   const strip = new THREE.PlaneGeometry(1, 1);
-  const circle = new THREE.CircleGeometry(1, 20);
 
   function flat(parent, geometry, paint, layer) {
     const mesh = new THREE.Mesh(geometry, paint);
@@ -415,30 +415,33 @@ function createAimGuide(scene, host, camera) {
     return mesh;
   }
 
-  const tetherBorder = flat(guide, strip, paper, 0);
-  const tether = flat(guide, strip, ink, 1);
-  flat(guide, circle, paper, 2).scale.setScalar(.069);
-  flat(guide, circle, ink, 3).scale.setScalar(.044);
+  function stripe(mesh, start, end, width) {
+    mesh.position.x = (start + end) / 2;
+    mesh.scale.set(end - start, width, 1);
+  }
 
+  const tether = flat(guide, strip, dark, 0);
+  const tension = flat(guide, strip, ink, 1);
   const handle = new THREE.Group();
-  const grip = flat(handle, circle, paper, 2);
-  grip.scale.setScalar(.134);
-  flat(handle, new THREE.RingGeometry(.077, .106, 32), ink, 3);
-  flat(handle, new THREE.CircleGeometry(.033, 16), ink, 3);
   guide.add(handle);
+  flat(handle, new THREE.CircleGeometry(.135, 24), dark, 2);
+  flat(handle, new THREE.RingGeometry(.076, .104, 24), ink, 3);
+  flat(handle, new THREE.CircleGeometry(.023, 12), ink, 3);
 
-  const dots = Array.from({length: 17}, (_, index) => {
-    const bead = new THREE.Group();
-    flat(bead, circle, paper, 0).scale.setScalar(.048);
-    flat(bead, circle, ink, 1).scale.setScalar(.032);
-    bead.position.x = .24 + index * .24;
-    guide.add(bead);
-    return bead;
-  });
-  const sight = new THREE.Group();
-  flat(sight, new THREE.RingGeometry(.083, .143, 32), paper, 0);
-  flat(sight, new THREE.RingGeometry(.099, .125, 32), ink, 1);
-  guide.add(sight);
+  const direction = new THREE.Group();
+  guide.add(direction);
+  const rail = flat(direction, strip, dark, 0);
+  const charge = flat(direction, strip, ink, 1);
+  const arrowShape = new THREE.Shape();
+  arrowShape.moveTo(0, 0);
+  arrowShape.lineTo(-.40, .20);
+  arrowShape.lineTo(-.33, 0);
+  arrowShape.lineTo(-.40, -.20);
+  arrowShape.closePath();
+  const arrowGeometry = new THREE.ShapeGeometry(arrowShape);
+  const arrow = flat(direction, arrowGeometry, dark, 2);
+  const arrowFill = flat(direction, arrowGeometry, ink, 3);
+  let previousColor;
 
   return {
     update(origin, dx, dz, player) {
@@ -452,32 +455,48 @@ function createAimGuide(scene, host, camera) {
       const power = Math.min(1, pull / MAX_PULL);
       const edgeX = x === 0 ? Infinity : (Math.sign(x) * DESK_WIDTH / 2 - origin.x) / x;
       const edgeZ = z === 0 ? Infinity : (Math.sign(z) * DESK_DEPTH / 2 - origin.z) / z;
-      const end = Math.min(edgeX, edgeZ, 4.25) - .14;
+      const end = Math.min(edgeX, edgeZ, 3.75) - .10;
+      const stretch = Math.min(pull, MAX_PULL * 1.35);
 
       guide.position.copy(origin);
       guide.rotation.y = -Math.atan2(z, x);
-      tether.position.x = tetherBorder.position.x = -pull / 2;
-      tetherBorder.scale.set(pull, .062, 1);
-      tether.scale.set(pull, .027 + .014 * power, 1);
-      handle.position.x = -pull;
-      anchor.set(origin.x - dx, origin.y, origin.z - dz);
+      stripe(tether, -stretch, 0, .080);
+      stripe(tension, -stretch, 0, .025 + .018 * power);
+      handle.position.x = -stretch;
+      anchor.set(origin.x - x * stretch, origin.y, origin.z - z * stretch);
 
-      ink.color.setHex(teams[player]);
-      for (const bead of dots) bead.visible = bead.position.x < end - .16;
-      sight.visible = end >= .33;
-      sight.position.x = end;
+      direction.visible = end > .34;
+      if (direction.visible) {
+        const start = .28;
+        const headScale = Math.min(1, (end - start) / .58);
+        const neck = end - .33 * headScale;
+        stripe(rail, start, neck, .13);
+        stripe(charge, start, THREE.MathUtils.lerp(start, neck, .14 + .86 * power), .069);
+        arrow.position.x = end;
+        arrow.scale.setScalar(headScale);
+        arrowFill.position.x = end - .067 * headScale;
+        arrowFill.scale.setScalar(.59 * headScale);
+      }
 
-      readout.textContent = Math.round(power * 100) + '%';
-      readout.style.setProperty('--aim-ink', '#' + ink.color.getHexString());
-      readout.dataset.maxed = String(power === 1);
+      const maxed = power === 1;
+      const color = maxed ? 0xffc96a : colors[player];
+      if (previousColor !== color) {
+        ink.color.setHex(color);
+        readout.style.setProperty('--aim-ink', '#' + ink.color.getHexString());
+        readout.dataset.maxed = String(maxed);
+        previousColor = color;
+      }
+      const label = Math.round(power * 100) + '%';
+      if (readout.textContent !== label) readout.textContent = label;
     },
     positionReadout() {
       if (readout.hidden) return;
       projected.copy(anchor).project(camera);
       const x = (projected.x + 1) * host.clientWidth / 2;
       const y = (1 - projected.y) * host.clientHeight / 2;
-      readout.style.left = THREE.MathUtils.clamp(x, 34, host.clientWidth - 34) + 'px';
-      readout.style.top = THREE.MathUtils.clamp(y - 11, 48, host.clientHeight - 27) + 'px';
+      const left = Math.round(THREE.MathUtils.clamp(x, 34, host.clientWidth - 34));
+      const top = Math.round(THREE.MathUtils.clamp(y - 12, 48, host.clientHeight - 27));
+      readout.style.transform = `translate(${left}px, ${top}px) translate(-50%, -100%)`;
     },
     clear() {
       guide.visible = false;

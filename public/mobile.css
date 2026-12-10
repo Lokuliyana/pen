@@ -147,7 +147,7 @@ input:not([type=radio]) { min-height: 48px; font-size: 16px; border-radius: 5px;
   background: var(--paper-lines), color-mix(in srgb, var(--choice) 9%, #fffaef);
   box-shadow: inset 0 3px var(--choice), 1px 2px #765e3933;
 }
-.pen-icon { flex: 0 0 7px; width: 22px; }
+.roster .pen-thumbnail { width: min(100%, 65px); }
 .roster strong { font-size: clamp(.66rem, 2.8vw, .79rem); }
 .roster small { display: none; }
 .pen-details {

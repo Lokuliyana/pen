@@ -175,11 +175,17 @@ function setGarageAction() {
 
 get('player-count').addEventListener('change', setGarageAction);
 
-function penIcon() {
-  const silhouette = document.createElement('span');
-  silhouette.className = 'pen-icon';
-  silhouette.setAttribute('aria-hidden', 'true');
-  return silhouette;
+function penThumbnail(type) {
+  const thumbnail = document.createElement('img');
+  thumbnail.className = 'pen-thumbnail';
+  thumbnail.alt = '';
+  thumbnail.width = 176;
+  thumbnail.height = 64;
+  thumbnail.decoding = 'async';
+  thumbnail.loading = 'lazy';
+  thumbnail.draggable = false;
+  thumbnail.src = '/assets/' + type + '-card.webp';
+  return thumbnail;
 }
 
 for (const [type, pen] of Object.entries(roster)) {
@@ -193,7 +199,7 @@ for (const [type, pen] of Object.entries(roster)) {
   const style = document.createElement('small');
   style.textContent = pen.style;
   content.append(name, style);
-  button.append(penIcon(), content);
+  button.append(penThumbnail(type), content);
   button.onclick = () => select(type);
   get('pen-roster').append(button);
 }
@@ -549,7 +555,7 @@ function showRoundPens(next) {
       card.type = 'button';
       card.dataset.pen = type;
       card.style.setProperty('--choice', pen.color);
-      card.append(penIcon(), pen.name);
+      card.append(penThumbnail(type), pen.name);
       card.onclick = () => chooseRoundPen(group, type, false);
       cards.append(card);
     }

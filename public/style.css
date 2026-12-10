@@ -151,7 +151,8 @@ input:not([type=radio]) {
 }
 .roster button:hover, .roster button[aria-pressed=true] { border-color: var(--choice); background: color-mix(in srgb,var(--choice) 11%,#fff7e8); }
 .roster button[aria-pressed=true] { box-shadow: inset 0 -2px var(--choice); }
-.pen-icon { display: block; width: 29px; height: 7px; flex: 0 0 29px; transform: rotate(-31deg); color: var(--choice); background: currentColor; clip-path: polygon(0 18%,80% 18%,100% 50%,80% 82%,0 82%); }
+.pen-thumbnail { display: block; width: min(100%, 88px); height: auto; object-fit: contain; }
+.roster .pen-thumbnail { width: clamp(34px, 5vw, 70px); flex: none; }
 .roster strong { display: block; font-size: .84rem; text-transform: uppercase; }
 .roster small { display: block; color: var(--muted); font: 10px var(--mono); }
 .garage-controls { display: flex; gap: 15px; align-items: end; }
@@ -209,12 +210,13 @@ input:not([type=radio]) {
 .power progress::-webkit-progress-value { background: var(--meter-ink); }
 .power progress::-moz-progress-bar { background: var(--meter-ink); }
 .aim-readout {
-  position: absolute; z-index: 1; transform: translate(-50%, -100%); pointer-events: none;
-  min-width: 52px; padding: 4px 7px; text-align: center; color: var(--aim-ink);
-  background: #fff8e9; border: 1px solid currentColor; border-radius: 12px; box-shadow: 1px 2px #60432d40;
-  font: 900 13px var(--mono); white-space: nowrap;
+  position: absolute; inset: 0 auto auto 0; z-index: 1; pointer-events: none;
+  min-width: 52px; padding: 4px 7px 3px; text-align: center; color: #fff;
+  background: #18273a; border: 1px solid var(--aim-ink); border-bottom-width: 3px;
+  border-radius: 4px; box-shadow: 0 2px 4px #10182c64;
+  font: 900 14px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.aim-readout[data-maxed=true] { color: #fff8e9; background: #975315; border-color: #975315; }
+.aim-readout[data-maxed=true] { color: #172130; background: var(--aim-ink); }
 .match-actions { display: flex; justify-content: end; gap: 6px; }
 .match-actions .utility { background: #fff8eaf5; border-color: var(--line); pointer-events: auto; }
 .match-actions .utility:hover { border-color: var(--blue); }
@@ -234,14 +236,10 @@ input:not([type=radio]) {
 .round-ready { min-height: 44px; min-width: 76px; padding-inline: 8px; border: 1px solid var(--blue); background: var(--blue); color: white; font: 700 .82rem var(--mono); }
 .round-ready:disabled { background: var(--surface); color: var(--blue); cursor: default; opacity: .7; }
 .round-pen-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
-.round-pen-cards button { display: grid; justify-items: center; align-content: center; min-height: 56px; gap: 5px; padding: 4px 2px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: 700 clamp(.7rem, 2.7vw, .83rem) var(--mono); }
+.round-pen-cards button { display: grid; justify-items: center; align-content: center; min-height: 56px; gap: 1px; padding: 4px 2px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: 700 clamp(.7rem, 2.7vw, .83rem) var(--mono); }
 .round-pen-cards button[aria-pressed=true] { border-color: var(--choice); background: color-mix(in srgb, var(--choice) 12%, var(--surface)); box-shadow: inset 0 -2px var(--choice); }
 .round-pen-cards button:disabled { opacity: .7; cursor: default; }
 .round-pen-cards button[aria-pressed=true]:disabled { opacity: 1; }
-.round-pen-cards .pen-icon { width: 36px; height: 9px; transform: rotate(-13deg); background: linear-gradient(90deg, #243342 12%, var(--choice) 12% 69%, #243342 69% 86%, #a3a5a1 86%); }
-.round-pen-cards [data-pen=heavy] .pen-icon { height: 12px; }
-.round-pen-cards [data-pen=grip] .pen-icon { background: linear-gradient(90deg, var(--choice) 57%, #243342 57% 86%, #a3a5a1 86%); }
-.round-pen-cards [data-pen=slim] .pen-icon { width: 40px; height: 7px; }
 #round-countdown { margin: 10px 0 0; font-variant-numeric: tabular-nums; }
 .room-code, .final-score { display: block; color: var(--winner,var(--blue)); font: 900 clamp(1.8rem,4vw,3rem) var(--mono); letter-spacing: .14em; margin: 12px 0 0; }
 .room-code { font-size: clamp(1.25rem,4.5vw,2.1rem); }
