@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {PerspectiveCamera, Vector3} from 'three';
-import {createCameraRig, phonePortraitQuery} from '../public/cameras.js';
+import {createCameraRig, DEFAULT_CAMERA_VIEW, phonePortraitQuery} from '../public/cameras.js';
+import {arenas} from '../public/arena-config.js';
 
 function setup(t, mobile = false) {
   t.mock.method(globalThis, 'matchMedia', query => ({
@@ -21,8 +22,9 @@ const match = {
   pens: [{p: {x: -1.45, y: .075, z: 0}}, {p: {x: 1.45, y: .075, z: 0}}],
 };
 
-test('Player POV starts by default, follows the active side, and holds still through a pull', t => {
+test('Player POV follows the selected seat and holds still through a pull', t => {
   const {camera, rig} = setup(t);
+  rig.select('pov');
   rig.track(match, 0);
   rig.frame(0);
   assert.ok(camera.position.x < match.pens[0].p.x, 'starts behind Player 1');
@@ -40,9 +42,10 @@ test('Player POV starts by default, follows the active side, and holds still thr
   rig.select('wide');
   rig.frame(48);
   rig.reset();
+  assert.equal(DEFAULT_CAMERA_VIEW, 'table');
   rig.track(match, 0);
   rig.frame(64);
-  assert.ok(camera.position.x < match.pens[0].p.x, 'resets to Player POV in the next match');
+  assert.ok(Math.abs(camera.position.x) < 1, 'returns to the default table view');
 });
 
 test('phone views keep both pens visible and Wide opens up the classroom', t => {
@@ -61,4 +64,25 @@ test('phone views keep both pens visible and Wide opens up the classroom', t => 
   }
   assert.ok(heights.get('wide') > heights.get('close'));
   assert.equal(wall.visible, true);
+});
+
+test('every view frames the whole playable surface across arena and viewport sizes', t => {
+  const {camera, rig} = setup(t);
+  for (const aspect of [.42, .65, .9, 1, 1.77, 2.4]) {
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+    for (const [arena, {width, depth}] of Object.entries(arenas)) {
+      rig.track({...match, config: {arena}}, 1);
+      for (const view of ['table', 'top', 'pov', 'close', 'wide']) {
+        rig.select(view);
+        rig.frame(80);
+        for (const x of [-width / 2, width / 2]) {
+          for (const z of [-depth / 2, depth / 2]) {
+            const p = new Vector3(x, 0, z).project(camera);
+            assert.ok(Math.max(Math.abs(p.x), Math.abs(p.y), Math.abs(p.z)) < 1, [aspect, arena, view].join(' / '));
+          }
+        }
+      }
+    }
+  }
 });

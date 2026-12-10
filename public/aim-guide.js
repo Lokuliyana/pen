@@ -1,4 +1,4 @@
-import {DESK_DEPTH, DESK_WIDTH} from './arena-config.js';
+import {arenas} from './arena-config.js';
 import {profiles} from './profiles.js';
 
 function distanceToPen(origin, dx, dz, pose, type, strikerRadius) {
@@ -34,8 +34,9 @@ function distanceToPen(origin, dx, dz, pose, type, strikerRadius) {
 }
 
 export function aimGuideEnd(state, player, dx, dz, origin = state.pens[player].p) {
-  const edgeX = dx ? (Math.sign(dx) * DESK_WIDTH / 2 - origin.x) / dx : Infinity;
-  const edgeZ = dz ? (Math.sign(dz) * DESK_DEPTH / 2 - origin.z) / dz : Infinity;
+  const {width, depth} = arenas[state.config?.arena] ?? arenas.classic;
+  const edgeX = dx ? (Math.sign(dx) * width / 2 - origin.x) / dx : Infinity;
+  const edgeZ = dz ? (Math.sign(dz) * depth / 2 - origin.z) / dz : Infinity;
   const edge = Math.min(edgeX, edgeZ) - .06;
   const strikerRadius = profiles[state.types[player]].radius;
   let contact = Infinity;

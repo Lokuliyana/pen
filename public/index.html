@@ -90,9 +90,9 @@
     <section id="garage" class="screen garage inner-screen" aria-labelledby="garage-heading" hidden>
       <div class="screen-heading">
         <button id="garage-back" class="utility back">← Main menu</button>
-        <div><p class="eyebrow" id="mode-label"></p><h2 id="garage-heading">Pencil case</h2></div>
+        <div><p class="eyebrow" id="mode-label"></p><h2 id="garage-heading">Choose your pen</h2></div>
       </div>
-      <div class="garage-stage">
+      <div class="garage-stage" id="garage-stage">
         <div class="showcase">
           <div id="preview" aria-label="Interactive 3D pen preview"></div>
           <span class="model-index" id="model-index" aria-hidden="true"></span>
@@ -104,8 +104,25 @@
         </div>
       </div>
       <div id="pen-roster" class="roster" role="group" aria-label="Available pens"></div>
+      <section id="desk-setup" class="desk-setup" aria-labelledby="desk-summary" hidden>
+        <h3 id="desk-summary"></h3>
+        <div class="desk-options">
+          <div class="desk-preview" aria-hidden="true"><span id="desk-shape"></span></div>
+          <div>
+            <label for="arena-preset">Arena</label>
+            <select id="arena-preset"></select>
+            <p id="arena-description"></p>
+          </div>
+          <div>
+            <label for="table-surface">Surface</label>
+            <select id="table-surface"></select>
+            <p id="surface-description"></p>
+          </div>
+        </div>
+      </section>
+      <p id="room-settings" class="room-settings" role="status" hidden></p>
       <div class="garage-controls">
-        <div class="player-config">
+        <div class="player-config" id="player-config">
           <label id="name-label" for="player-name">Player name</label>
           <input id="player-name" maxlength="18" autocomplete="off" placeholder="Player 1">
         </div>
@@ -136,7 +153,7 @@
       <div class="arena-shade" aria-hidden="true"></div>
       <div class="match-hud">
         <div class="competitor p1" id="left"><span class="team">P1</span><div><span class="player-name-line"><strong></strong><span id="turn-clock" role="progressbar" aria-label="Turn time remaining" hidden></span></span><span class="loadout"></span></div><b>0</b></div>
-        <div class="round-label"><span id="round">ROUND 01</span><small id="goal"></small><small id="view-mode" hidden>SPECTATING</small></div>
+        <div class="round-label"><span id="round">ROUND 01</span><small id="goal"></small><small id="match-desk"></small><small id="view-mode" hidden>SPECTATING</small></div>
         <div class="competitor p2" id="right"><span class="team">P2</span><div><span class="player-name-line"><strong></strong></span><span class="loadout"></span></div><b>0</b></div>
         <div class="competitor p3" id="third" hidden><span class="team">P3</span><div><span class="player-name-line"><strong></strong></span><span class="loadout"></span></div><b>0</b></div>
         <div class="competitor p4" id="fourth" hidden><span class="team">P4</span><div><span class="player-name-line"><strong></strong></span><span class="loadout"></span></div><b>0</b></div>
@@ -146,9 +163,9 @@
           <p id="status" aria-live="polite"></p>
           <p class="turn-hint"><span id="place-hand" aria-hidden="true" hidden>✋︎</span> <span id="shot-hint">Drag back from your pen and release.</span></p>
         </div>
-        <div class="power"><label for="power">Flick power <output id="power-text">0%</output></label><progress id="power" max="1" value="0"></progress></div>
+        <div class="power"><label for="power"><span>Flick power <output id="spin-hint" hidden></output></span><output id="power-text">0%</output></label><progress id="power" max="1" value="0"></progress></div>
         <div class="match-actions">
-          <button class="utility" id="camera" aria-haspopup="dialog" aria-controls="camera-views" aria-expanded="false"><span id="camera-label">Player POV</span> <span aria-hidden="true">▾</span></button>
+          <button class="utility" id="camera" aria-haspopup="dialog" aria-controls="camera-views" aria-expanded="false"><span id="camera-label">Table view</span> <span aria-hidden="true">▾</span></button>
           <button class="utility" id="exit">Leave</button>
         </div>
       </div>
@@ -168,6 +185,7 @@
           <p id="round-countdown" hidden></p>
           <p id="round-ready-status" aria-live="polite" hidden></p>
           <div id="round-pens" class="round-pens" role="group" aria-label="Pens for the next round" hidden></div>
+          <p id="rematch-status" role="status" hidden></p>
           <button class="action primary" id="next" hidden>Rematch <span aria-hidden="true">↗</span></button>
           <button class="utility" id="result-exit">Leave match</button>
         </div>
@@ -181,8 +199,8 @@
         <form method="dialog"><button class="utility close" aria-label="Close camera views">×</button></form>
         <h2 id="camera-heading">Camera</h2>
         <div class="camera-choices" role="group" aria-label="Camera angles">
-          <button class="camera-choice" type="button" data-camera-view="pov" aria-pressed="true">Player POV</button>
-          <button class="camera-choice" type="button" data-camera-view="table" aria-pressed="false">Table view</button>
+          <button class="camera-choice" type="button" data-camera-view="table" aria-pressed="true">Table view</button>
+          <button class="camera-choice" type="button" data-camera-view="pov" aria-pressed="false">Player POV</button>
           <button class="camera-choice" type="button" data-camera-view="top" aria-pressed="false">Top view</button>
           <button class="camera-choice" type="button" data-camera-view="close" aria-pressed="false">Close view</button>
           <button class="camera-choice" type="button" data-camera-view="wide" aria-pressed="false">Wide view</button>

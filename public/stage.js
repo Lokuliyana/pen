@@ -4,9 +4,9 @@ import {profiles} from './profiles.js';
 import {createCameraRig, phonePortraitQuery} from './cameras.js';
 import {renderOnDemand} from './render-on-demand.js';
 import {normalizePen} from './pen-model.js';
-import {deskParts, nearbyDesks, playingDesk} from './classroom-desks.js';
+import {classroomDesks, deskParts} from './classroom-desks.js';
 import {aimGuideEnd} from './aim-guide.js';
-import {DESK_WIDTH, DESK_DEPTH, FLOOR_Y, MIN_PULL, MAX_PULL} from './arena-config.js';
+import {arenas, surfaces, matchConfig, FLOOR_Y, MIN_PULL, MAX_PULL} from './arena-config.js';
 
 const loader = new GLTFLoader();
 const pens = new Map();
@@ -70,7 +70,7 @@ export function loadPens() {
   for (const type of Object.keys(profiles)) void penModel(type);
 }
 
-function createStage(host, {alpha = false, fov = 38, shadows = false} = {}) {
+function createStage(host, {alpha = false, fov = 38, shadows = false, onResize} = {}) {
   const renderer = new THREE.WebGLRenderer({antialias: true, alpha});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -92,6 +92,7 @@ function createStage(host, {alpha = false, fov = 38, shadows = false} = {}) {
     const nextHeight = host.clientHeight;
     if (!nextWidth || !nextHeight) return;
     if (nextWidth !== width || nextHeight !== height) {
+      if (width !== undefined) onResize?.();
       width = nextWidth;
       height = nextHeight;
       renderer.setSize(width, height);
@@ -243,15 +244,20 @@ function exerciseBook(width, depth, cover = binder) {
   return book;
 }
 
-function woodTexture() {
-  return paintedTexture(1024, 640, (ctx, w, h) => {
+const tabletopFinishes = new Map();
+
+function tabletopFinish(surface, width, depth) {
+  const key = [surface, width, depth].join('/');
+  if (tabletopFinishes.has(key)) return tabletopFinishes.get(key);
+  const {colors, roughness, finish: textureStyle, scratches} = surfaces[surface];
+  const map = paintedTexture(Math.round(width * 144), Math.round(depth * 144), (ctx, w, h) => {
     const finish = ctx.createLinearGradient(0, 0, w, h);
-    finish.addColorStop(0, '#c79056');
-    finish.addColorStop(.55, '#d7a365');
-    finish.addColorStop(1, '#bd824c');
+    finish.addColorStop(0, colors[0]);
+    finish.addColorStop(.55, colors[1]);
+    finish.addColorStop(1, colors[2]);
     ctx.fillStyle = finish;
     ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 1400; i++) {
+    if (textureStyle === 'wood') for (let i = 0; i < h * 2.2; i++) {
       const y = i * 137 % h;
       const wave = Math.sin(i * .77) * (4 + i % 26);
       ctx.strokeStyle = i % 4 ? '#77441e15' : '#ffeccf3a';
@@ -261,7 +267,13 @@ function woodTexture() {
       ctx.bezierCurveTo(w * .34, y + wave, w * .62, y - wave, w + 4, y + wave * .2);
       ctx.stroke();
     }
-    for (let i = 1; i <= 59; i++) {
+    if (textureStyle === 'speckle') for (let i = 0; i < w * h / 100; i++) {
+      const x = (Math.imul(i, 0x9e3779b1) >>> 0) % w;
+      const y = (Math.imul(i, 0x85ebca6b) >>> 0) % h;
+      ctx.fillStyle = i % 3 ? '#fff6d516' : '#1b0d0923';
+      ctx.fillRect(x, y, i % 2 + 1, 1);
+    }
+    for (let i = 1; i <= scratches * width * depth / 31.68; i++) {
       const x = 17 + i * 197 % (w - 36);
       const z = 15 + i * 113 % (h - 33);
       ctx.strokeStyle = i % 2 ? '#6d4a3544' : '#ffe0aa87';
@@ -271,11 +283,36 @@ function woodTexture() {
       ctx.lineTo(x + 7 + (i * i) % 23, z + i % 12 - 6);
       ctx.stroke();
     }
+    if (surface === 'backbench') {
+      ctx.save();
+      ctx.translate(w * .76, h * .73);
+      ctx.rotate(-.15);
+      ctx.font = '18px cursive';
+      ctx.fillStyle = '#4d393551';
+      ctx.fillText('P + R', 0, 0);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = '#5f433544';
+      ctx.beginPath();
+      ctx.moveTo(-12, 13);
+      ctx.lineTo(40, 9);
+      ctx.stroke();
+      ctx.restore();
+    }
   });
+  const result = material(0xffffff, {map, roughness});
+  if (tabletopFinishes.size >= 8) {
+    const oldest = [...tabletopFinishes.keys()].find(entry => entry !== 'classic/2.5/1.42');
+    const replaced = tabletopFinishes.get(oldest);
+    replaced.map.dispose();
+    replaced.dispose();
+    tabletopFinishes.delete(oldest);
+  }
+  tabletopFinishes.set(key, result);
+  return result;
 }
 
 function classroom(scene) {
-  const tableTop = material(0xffffff, {map: woodTexture(), roughness: .74});
+  const tableTop = tabletopFinish('classic', 2.5, 1.42);
   const trim = material(0x9b5e34, {roughness: .77});
   const steel = material(0x6b6e65, {roughness: .54, metalness: .18});
   const panel = material(0xcda473);
@@ -284,7 +321,7 @@ function classroom(scene) {
   const wallZ = -7;
   const finish = [trim, trim, tableTop, trim, trim, trim];
 
-  function schoolDesks(layouts) {
+  function schoolDesks(parent, layouts, topFinish = finish) {
     const batches = new Map();
     for (const layout of layouts) {
       const parts = deskParts(layout);
@@ -294,22 +331,22 @@ function classroom(scene) {
     }
     for (const group of batches.values()) {
       const {top, apron, legHeight, legTopRadius, legBaseRadius} = group[0];
-      furnitureBatch(scene, new THREE.BoxGeometry(...top.size), finish, group.map(({top}) => top.position));
-      furnitureBatch(scene, new THREE.BoxGeometry(...apron.size), trim, group.map(({apron}) => apron.position));
-      furnitureBatch(scene, new THREE.CylinderGeometry(legTopRadius, legBaseRadius, legHeight, 10), steel,
+      furnitureBatch(parent, new THREE.BoxGeometry(...top.size), topFinish, group.map(({top}) => top.position));
+      furnitureBatch(parent, new THREE.BoxGeometry(...apron.size), trim, group.map(({apron}) => apron.position));
+      furnitureBatch(parent, new THREE.CylinderGeometry(legTopRadius, legBaseRadius, legHeight, 10), steel,
         group.flatMap(({legs}) => legs));
     }
   }
 
-  function schoolChairs(layouts) {
+  function schoolChairs(parent, layouts) {
     const chairs = layouts.map(({x, z, depth}) => [x, z - depth / 2 - .58]);
     const seatY = FLOOR_Y + .98;
-    furnitureBatch(scene, new THREE.BoxGeometry(.94, .12, .85), finish, chairs.map(([x, z]) => [x, seatY, z]));
-    furnitureBatch(scene, new THREE.BoxGeometry(1, .48, .12), panel,
+    furnitureBatch(parent, new THREE.BoxGeometry(.94, .12, .85), finish, chairs.map(([x, z]) => [x, seatY, z]));
+    furnitureBatch(parent, new THREE.BoxGeometry(1, .48, .12), panel,
       chairs.map(([x, z]) => [x, seatY + .80, z - .38]));
-    furnitureBatch(scene, new THREE.BoxGeometry(.066, 1.74, .066), steel,
+    furnitureBatch(parent, new THREE.BoxGeometry(.066, 1.74, .066), steel,
       chairs.flatMap(([x, z]) => [-.37, .37].map(offset => [x + offset, FLOOR_Y + .87, z - .34])));
-    furnitureBatch(scene, new THREE.BoxGeometry(.066, .98, .066), steel,
+    furnitureBatch(parent, new THREE.BoxGeometry(.066, .98, .066), steel,
       chairs.flatMap(([x, z]) => [-.37, .37].map(offset => [x + offset, FLOOR_Y + .49, z + .31])));
   }
 
@@ -375,15 +412,38 @@ function classroom(scene) {
     box(front, [3.1, .13, .31], [x, -.86, wallZ + .32], windowFrame);
   }
 
-  schoolDesks([playingDesk, ...nearbyDesks]);
-  schoolChairs(nearbyDesks);
-  for (const [index, desk] of nearbyDesks.entries()) {
-    const {x, z, height} = desk;
-    const book = exerciseBook(.79, .57, notebookCovers[index % notebookCovers.length]);
-    book.position.set(x + (index % 2 ? .32 : -.43), height + .025, z);
-    book.rotation.y = index % 2 ? .27 : -.14;
-    scene.add(book);
+  const furniture = new THREE.Group();
+  scene.add(furniture);
+  let playingTop;
+  let lastArena;
+  let lastSurface;
+
+  function configure(arena, surface) {
+    if (arena === lastArena && surface === lastSurface) return false;
+    const {playing, nearby} = classroomDesks(arena);
+    const top = tabletopFinish(surface, playing.width, playing.depth);
+    if (arena !== lastArena) {
+      furniture.traverse(node => {
+        node.geometry?.dispose();
+        if (node.isInstancedMesh) node.dispose();
+      });
+      furniture.clear();
+      schoolDesks(furniture, [playing], [trim, trim, top, trim, trim, trim]);
+      playingTop = furniture.children[0];
+      schoolDesks(furniture, nearby);
+      schoolChairs(furniture, nearby);
+      for (const [index, {x, z, height}] of nearby.entries()) {
+        const book = exerciseBook(.79, .57, notebookCovers[index % notebookCovers.length]);
+        book.position.set(x + (index % 2 ? .32 : -.43), height + .025, z);
+        book.rotation.y = index % 2 ? .27 : -.14;
+        furniture.add(book);
+      }
+    } else playingTop.material[2] = top;
+    lastArena = arena;
+    lastSurface = surface;
+    return true;
   }
+  configure('classic', 'classic');
 
   // The portrait camera looks diagonally across the other side of the room.
   const portraitWall = front.clone();
@@ -391,10 +451,8 @@ function classroom(scene) {
   portraitWall.position.x = -1.55;
   portraitWall.visible = false;
   scene.add(portraitWall);
-  return portraitWall;
+  return {portraitWall, configure};
 }
-
-const aimPlaneHeight = .075;
 
 function createAimGuide(scene) {
   const guide = new THREE.Group();
@@ -407,7 +465,7 @@ function createAimGuide(scene) {
     color: 0xfffcf3, transparent: true, opacity: .89, depthWrite: false, toneMapped: false,
   });
   const dashes = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, .027), ink,
-    Math.ceil(Math.hypot(DESK_WIDTH, DESK_DEPTH) / spacing));
+    Math.ceil(Math.max(...Object.values(arenas).map(({width, depth}) => Math.hypot(width, depth))) / spacing));
   dashes.rotation.x = -Math.PI / 2;
   dashes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   dashes.frustumCulled = false;
@@ -422,18 +480,22 @@ function createAimGuide(scene) {
     update(state, dx, dz, player, grab) {
       const pull = Math.hypot(dx, dz);
       const pen = state?.pens[player]?.p;
-      if (!pen || pull < MIN_PULL) {
+      if (!pen || (!grab && pull < MIN_PULL)) {
         guide.visible = false;
+        return;
+      }
+      const origin = grab ? {x: pen.x + grab.x, z: pen.z + grab.z} : pen;
+      guide.position.set(origin.x, pen.y + profiles[state.types[player]].radius + .018, origin.z);
+      guide.visible = true;
+      contactMark.visible = Boolean(grab);
+      if (pull < MIN_PULL) {
+        dashes.count = 0;
         return;
       }
       const x = dx / pull;
       const z = dz / pull;
-      const origin = grab ? {x: pen.x + grab.x, z: pen.z + grab.z} : pen;
       const {distance, contact} = aimGuideEnd(state, player, x, z, origin);
-      guide.visible = distance > .085;
-      if (!guide.visible) return;
 
-      guide.position.set(origin.x, aimPlaneHeight, origin.z);
       guide.rotation.y = -Math.atan2(z, x);
       const limit = contact ? distance - .085 : distance;
       let count = 0;
@@ -444,18 +506,16 @@ function createAimGuide(scene) {
       }
       dashes.count = count;
       dashes.instanceMatrix.needsUpdate = true;
-      contactMark.visible = contact;
-      contactMark.position.x = distance;
     },
     clear() { guide.visible = false; },
   };
 }
 
-export function createArena(host, input) {
-  const stage = createStage(host, {shadows: true});
+export function createArena(host, input, {onCameraSettled, onResize} = {}) {
+  const stage = createStage(host, {shadows: true, onResize});
   const {scene, camera, canvas} = stage;
   scene.background = new THREE.Color(0xe7d7b8);
-  scene.fog = new THREE.Fog(0xe7d7b8, 15, 36);
+  scene.fog = new THREE.Fog(0xe7d7b8, 24, 58);
   scene.add(new THREE.HemisphereLight(0xfff1db, 0xbfa28d, 1.8));
   const light = new THREE.DirectionalLight(0xffe6ad, 2.15);
   light.position.set(-5, 9, 3);
@@ -464,7 +524,7 @@ export function createArena(host, input) {
   light.shadow.normalBias = .018;
   Object.assign(light.shadow.camera, {left: -9.5, right: 9.5, top: 8, bottom: -8});
   scene.add(light);
-  const portraitWall = classroom(scene);
+  const {portraitWall, configure} = classroom(scene);
 
   const pawns = teams.map(color => {
     const group = new THREE.Group();
@@ -479,7 +539,13 @@ export function createArena(host, input) {
   });
 
   const ray = new THREE.Raycaster();
-  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -aimPlaneHeight);
+  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0));
+  const coords = new THREE.Vector2();
+  const start = new THREE.Vector3();
+  const end = new THREE.Vector3();
+  const nearest = new THREE.Vector3();
+  const axis = new THREE.Vector3();
+  const center = new THREE.Vector3();
   const guide = createAimGuide(scene);
   const cameraRig = createCameraRig(camera, portraitWall);
   let state;
@@ -490,6 +556,13 @@ export function createArena(host, input) {
   const cameraTarget = new THREE.Vector3();
   const rotation = new THREE.Quaternion();
 
+  function pointerRay(event) {
+    const bounds = canvas.getBoundingClientRect();
+    coords.set((event.clientX - bounds.left) * 2 / bounds.width - 1,
+      1 - (event.clientY - bounds.top) * 2 / bounds.height);
+    ray.setFromCamera(coords, camera);
+  }
+
   function frame(now) {
     const elapsed = Math.min(50, now - (previousFrame ?? now - 16.7));
     previousFrame = now;
@@ -499,12 +572,14 @@ export function createArena(host, input) {
       remoteAim.x = THREE.MathUtils.lerp(remoteAim.fromX, remoteAim.dx, progress);
       remoteAim.z = THREE.MathUtils.lerp(remoteAim.fromZ, remoteAim.dz, progress);
       guide.update(state, remoteAim.x, remoteAim.z, remoteAim.player, remoteAim.grab);
-      remoteAim.power(Math.hypot(remoteAim.x, remoteAim.z) / MAX_PULL);
+      remoteAim.power(Math.hypot(remoteAim.x, remoteAim.z) / MAX_PULL, remoteAim.x, remoteAim.z, remoteAim.grab);
       aiming = progress < 1;
       if (!aiming) remoteAim.startedAt = undefined;
     }
     const wallWasVisible = portraitWall.visible;
+    const wasMoving = cameraRig.moving;
     const cameraMoving = cameraRig.frame(now);
+    if (wasMoving && !cameraRig.moving) onCameraSettled?.();
     let shadowsChanged = wallWasVisible !== portraitWall.visible;
     if (!state) {
       if (shadowsChanged) stage.updateShadows();
@@ -553,8 +628,17 @@ export function createArena(host, input) {
   matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', stage.requestRender);
   return {
     canvas,
+    get cameraMoving() { return cameraRig.moving; },
     update(next, perspectivePlayer, {keepCamera = false, smoothMotion = true} = {}) {
       if (!keepCamera) cameraRig.track(next, perspectivePlayer);
+      const config = matchConfig(next.config);
+      if (configure(config.arena, config.surface)) {
+        const {width, depth} = arenas[config.arena];
+        const spread = Math.max(9.5, Math.hypot(width, depth) / 2 + 4.5);
+        Object.assign(light.shadow.camera, {left: -spread, right: spread, top: spread, bottom: -spread});
+        light.shadow.camera.updateProjectionMatrix();
+        stage.updateShadows();
+      }
       if (!state || state.round !== next.round || state.ready !== next.ready || state.phase !== next.phase) rerenderPositions = true;
       interpolateMotion = smoothMotion;
       state = next;
@@ -572,14 +656,30 @@ export function createArena(host, input) {
         });
       });
     },
-    point(event) {
-      const bounds = canvas.getBoundingClientRect();
-      const coords = new THREE.Vector2(
-        (event.clientX - bounds.left) * 2 / bounds.width - 1,
-        1 - (event.clientY - bounds.top) * 2 / bounds.height
-      );
-      ray.setFromCamera(coords, camera);
+    point(event, height) {
+      pointerRay(event);
+      plane.constant = -height;
       return ray.ray.intersectPlane(plane, new THREE.Vector3());
+    },
+    grab(event, player) {
+      pointerRay(event);
+      const {p, q} = state.pens[player];
+      const {length, radius} = profiles[state.types[player]];
+      const half = length / 2;
+      const pawn = pawns[player].group;
+      center.copy(p);
+      axis.set(1, 0, 0).applyQuaternion(q);
+      start.copy(center).addScaledVector(axis, -half);
+      end.copy(center).addScaledVector(axis, half);
+      const distance = ray.ray.distanceSqToSegment(start, end, undefined, nearest);
+      const hit = ray.intersectObject(pawn, true)[0];
+      const depth = ray.ray.direction.dot(start.copy(center).sub(camera.position));
+      const unitsPerPixel = 2 * depth * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / canvas.clientHeight;
+      const touch = event.pointerType === 'touch';
+      const slop = radius + Math.min(touch ? .46 : .22, unitsPerPixel * (touch ? 16 : 6));
+      if (!hit && distance > slop * slop) return;
+      const offset = THREE.MathUtils.clamp((hit?.point ?? nearest).sub(center).dot(axis), -half, half);
+      return {offset, x: axis.x * offset, z: axis.z * offset};
     },
     aim(dx, dz, player, grab) {
       cameraRig.hold(true);

@@ -164,6 +164,30 @@ input:not([type=radio]) {
 .match-length label span { display: grid; place-items: center; min-width: 40px; min-height: 46px; border: 1px solid var(--line); font: 700 13px var(--mono); }
 .match-length input:checked + span { background: #e0e9f6; border-color: var(--blue); color: var(--blue); }
 .garage-controls .primary { margin-left: auto; min-width: min(235px, 35%); }
+.desk-setup { margin: 0 0 14px; border-block: 1px solid var(--line); }
+.desk-setup h3 { margin: 14px 0; font-size: 1rem; }
+.desk-options { display: grid; grid-template-columns: 112px 1fr 1.35fr; gap: 16px; padding: 0 0 14px; }
+.desk-options label { display: block; margin-bottom: 4px; font-weight: 700; }
+.desk-options select {
+  width: 100%;
+  min-height: 42px;
+  padding: 6px 10px;
+  font: inherit;
+  color: inherit;
+  background: #fff8ec;
+  border: 1px solid var(--line);
+}
+.desk-options p, .room-settings { margin: 6px 0 0; font-size: .875rem; color: var(--muted); }
+.desk-preview { min-height: 76px; display: grid; place-items: center; }
+.desk-preview span { display: block; border: 1px solid #62513d; border-radius: 2px; box-shadow: 0 3px #62513d; }
+.room-settings { margin: 0 0 12px; }
+#spin-hint { font-size: inherit; }
+.power label > span { white-space: nowrap; }
+@media (max-width: 540px) {
+  .desk-options { grid-template-columns: 66px minmax(0, 1fr); gap: 10px; }
+  .desk-preview { grid-row: span 2; }
+  .desk-options select { min-height: 48px; }
+}
 .notice { color: #a43731; margin-top: 14px; font-size: .9rem; }
 .game { position: relative; isolation: isolate; overflow: hidden; background: #f7eddb; height: calc(100svh - 70px); min-height: 560px; }
 #arena, .arena-shade { position: absolute; inset: 0; }

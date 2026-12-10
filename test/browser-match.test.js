@@ -62,7 +62,9 @@ test('a local pen swap takes effect when the next round starts automatically', t
   const frames = withFrames(t);
   t.mock.timers.enable({apis: ['setTimeout']});
   const states = [];
-  const local = createBrowserMatch({target: 3, pen: 'classic', otherPen: 'slim'}, state => states.push(state), () => {});
+  const config = {arena: 'narrow', surface: 'rubber'};
+  const local = createBrowserMatch({target: 3, pen: 'classic', otherPen: 'slim', config},
+    state => states.push(state), () => {});
   t.after(() => local.dispose());
 
   local.start();
@@ -79,6 +81,7 @@ test('a local pen swap takes effect when the next round starts automatically', t
   assert.equal(states.at(-1).round, 2);
   assert.deepEqual(states.at(-1).score, [0, 1]);
   assert.deepEqual(states.at(-1).types, ['classic', 'heavy']);
+  assert.deepEqual(states.at(-1).config, config);
 });
 
 test('the round starts immediately when both players are ready', t => {
@@ -145,7 +148,7 @@ test('reloading a match preserves the same turn deadline and allows a legal move
 test('reloading during a flick restores the launch and its outcome', t => {
   withFrames(t);
   t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1000});
-  const data = {target: 3, pen: 'classic', otherPen: 'slim'};
+  const data = {target: 3, pen: 'classic', otherPen: 'slim', config: {arena: 'small', surface: 'plastic'}};
   let saved;
   const original = createBrowserMatch(data, () => {}, () => {}, {save: next => { saved = next; }});
   original.start();
@@ -160,4 +163,24 @@ test('reloading during a flick restores the launch and its outcome', t => {
   restored.start();
   assert.equal(state.phase, 'round');
   assert.deepEqual(state.score, [0, 1]);
+  assert.deepEqual(state.config, data.config);
+});
+
+test('a rematch clears the score and applies the chosen desk and pens', t => {
+  const frames = withFrames(t);
+  const config = {arena: 'narrow', surface: 'plastic'};
+  let state;
+  const match = createBrowserMatch({target: 1, pen: 'classic', otherPen: 'slim', config},
+    next => { state = next; }, () => {});
+  t.after(() => match.dispose());
+  match.start();
+  match.shot({dx: 0, dz: 1.5, offset: 0});
+  finishShot(frames);
+  assert.equal(state.phase, 'won');
+  const rematch = {arena: 'square', surface: 'polished'};
+  match.next({config: rematch, pens: ['heavy', 'grip']});
+  assert.equal(state.phase, 'aim');
+  assert.deepEqual(state.score, [0, 0]);
+  assert.deepEqual(state.config, rematch);
+  assert.deepEqual(state.types, ['heavy', 'grip']);
 });

@@ -169,12 +169,13 @@ input:not([type=radio]) { min-height: 48px; font-size: 16px; border-radius: 5px;
 .stats { gap: 8px; }
 .stat { grid-template-columns: 7ch minmax(0, 1fr) 2ch; gap: 4px; font-size: 9px; }
 .garage-controls {
-  grid-row: 5;
+  grid-row: 6;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 11px 12px;
   margin-top: 13px;
 }
+.desk-setup, .room-settings { grid-row: 5; }
 .player-config { width: 100%; }
 .match-length label span { min-width: clamp(38px, 11.3vw, 48px); min-height: 48px; border-radius: 5px; }
 .garage-controls .primary { grid-column: 1 / -1; width: 100%; margin: 0; }

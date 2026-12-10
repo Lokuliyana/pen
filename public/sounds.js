@@ -5,6 +5,7 @@ const clips = {
   tap: 'pen-hit.wav',
 };
 const levels = {bell: .52, hit: .66, fall: .60, tap: .19};
+const surfacePitch = {laminate: 1.09, plastic: 1.18, rough: .92, rubber: .79, polished: 1.05};
 
 export function classroomSounds() {
   let enabled = true;
@@ -50,7 +51,7 @@ export function classroomSounds() {
         await resuming;
       }
     },
-    async play(kind, {strength = 1, pan = 0} = {}) {
+    async play(kind, {strength = 1, pan = 0, surface} = {}) {
       if (!enabled || !context) return;
       const started = generation;
       const [buffer] = await Promise.all([sample(clips[kind]), resuming?.catch(() => {})]);
@@ -61,8 +62,8 @@ export function classroomSounds() {
       const stereo = context.createStereoPanner();
       voice.buffer = buffer;
       voice.playbackRate.value = kind === 'bell' ? 1 :
-        (kind === 'tap' ? 1.26 : 1) * (.94 + Math.random() * .12);
-      gain.gain.value = levels[kind] * (.35 + .65 * Math.sqrt(strength));
+        (kind === 'tap' ? 1.26 : surfacePitch[surface] ?? 1) * (.94 + Math.random() * .12);
+      gain.gain.value = levels[kind] * (.35 + .65 * Math.sqrt(strength)) * (surface === 'rubber' ? .72 : 1);
       stereo.pan.value = pan;
       voice.connect(gain).connect(stereo).connect(context.destination);
       playing.add(voice);

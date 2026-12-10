@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import {profiles} from './profiles.js';
-import {DESK_WIDTH, MIN_PULL, MAX_PULL, TURN_MS} from './arena-config.js';
+import {flickTransfer, profiles} from './profiles.js';
+import {arenas, surfaces, matchConfig, MIN_PULL, MAX_PULL, TURN_MS} from './arena-config.js';
 import {classroomSounds} from './sounds.js';
 import {GAME_SERVER_URL, GAME_SOCKET_OPTIONS} from './deployment.js';
 import {DEFAULT_CAMERA_VIEW} from './cameras.js';
@@ -28,10 +28,12 @@ const names = ['', '', '', ''];
 const chosen = ['classic', 'slim', 'grip', 'heavy'];
 const teamInk = ['var(--blue)', 'var(--red)', '#35674d', '#78528b'];
 const playerTiles = ['left', 'right', 'third', 'fourth'].map(get);
-const gameModes = {solo: 'Solo versus CPU', local: 'Local versus', create: 'Host private room', join: 'Join private room'};
+const gameModes = {solo: 'Solo versus CPU', local: 'Local versus', create: 'Host private room',
+  join: 'Join private room', rematch: 'Rematch'};
 let currentScreen = 'title';
 let mode = 'solo';
 let seat = 0;
+let deskStep = false;
 const selectedPlayerCount = () => Number(document.querySelector('[name=players]:checked').value);
 let preview;
 let previewUnavailable = false;
@@ -45,7 +47,11 @@ let savedRoom;
 let reconnecting = false;
 let roomResume;
 let roomToJoin = '';
+let reviewedRoom;
+let roomLookup;
 let resumeFailures = 0;
+let resumeTimer;
+let pausedTurnMs;
 let sentAimAt = -Infinity;
 let sharedAim = false;
 let queuedAim;
@@ -151,32 +157,111 @@ function select(type, feedback = true) {
   if (feedback) void sound.play('tap');
 }
 
-function openGarage(nextMode, nextSeat = 0) {
+const arenaPreset = get('arena-preset');
+const tableSurface = get('table-surface');
+for (const [select, options] of [[arenaPreset, arenas], [tableSurface, surfaces]]) {
+  for (const [id, {name}] of Object.entries(options)) select.add(new Option(name, id, id === 'classic', id === 'classic'));
+  select.addEventListener('change', showDeskSelection);
+}
+
+function deskLabel(config) {
+  const {arena, surface} = matchConfig(config);
+  return arenas[arena].name + ' · ' + surfaces[surface].name;
+}
+
+function showDeskSelection() {
+  const arena = arenas[arenaPreset.value];
+  const surface = surfaces[tableSurface.value];
+  const notes = surface.friction < .50 ? 'Low grip · Longer slides and spin' :
+    surface.friction >= .74 ? 'High grip · Shorter slides and spin' : 'Moderate grip · Balanced slide and spin';
+  get('desk-summary').textContent = deskLabel({arena: arenaPreset.value, surface: tableSurface.value});
+  get('arena-description').textContent = arena.width + ' × ' + arena.depth + ' · ' + arena.description;
+  get('surface-description').textContent = notes + '. ' + surface.tip;
+  const shape = get('desk-shape');
+  shape.style.width = 100 * arena.width / 9.6 + '%';
+  shape.style.aspectRatio = arena.width + ' / ' + arena.depth;
+  const grain = surface.finish === 'wood' ? 'repeating-linear-gradient(4deg, transparent 0 3px, #3d231a22 4px 5px), ' : '';
+  shape.style.background = grain + 'linear-gradient(145deg, ' + surface.colors.join(', ') + ')';
+}
+showDeskSelection();
+
+function reviewRoom() {
+  const code = roomToJoin;
+  const lookup = roomLookup = {};
+  reviewedRoom = undefined;
+  const status = get('room-settings');
+  get('ready').disabled = get('watch').disabled = true;
+  status.textContent = 'Checking the match desk…';
+  requestGame('room-settings', {code}, 4000, (error, response) => {
+    if (lookup !== roomLookup || currentScreen !== 'garage' || mode !== 'join') return;
+    if (error || response?.error || !response?.config) {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'utility';
+      retry.textContent = 'Retry';
+      retry.onclick = reviewRoom;
+      status.replaceChildren((response?.error || 'Could not load the match settings.') + ' ', retry);
+      return;
+    }
+    reviewedRoom = code;
+    status.textContent = deskLabel(response.config) + ' · ' + response.count + ' players · First to ' + response.target;
+    get('ready').disabled = get('watch').disabled = false;
+  });
+}
+
+function openGarage(nextMode, nextSeat = 0, chooseDesk = nextMode !== 'join' && nextSeat === 0) {
   browserSimulation ??= import('./browser-match.js').catch(() => {
     browserSimulation = undefined;
     return null;
   });
   mode = nextMode;
   seat = nextSeat;
+  deskStep = chooseDesk;
+  const rematch = mode === 'rematch';
+  const local = mode === 'local' || (rematch && session.local);
   show('garage');
-  get('mode-label').textContent = gameModes[mode] + (mode === 'local' ? ' / Player ' + (seat + 1) : '');
-  get('garage-back').textContent = seat ? '← Player ' + seat : mode === 'create' || mode === 'join' ? '← Online room' : '← Main menu';
+  get('mode-label').textContent = gameModes[mode] + (local && !deskStep ? ' / Player ' + (seat + 1) : '');
+  get('garage-heading').textContent = deskStep ? 'Choose the table' : 'Choose your pen';
+  const back = local && seat ? 'Player ' + seat : !deskStep && mode !== 'join' && (!rematch || session.player === 0)
+    ? 'Table' : rematch ? 'Results' : mode === 'create' || mode === 'join' ? 'Online room' : 'Main menu';
+  get('garage-back').textContent = '← ' + back;
   get('player-name').value = names[seat];
   get('player-name').placeholder = 'Player ' + (mode === 'join' ? 2 : seat + 1);
-  get('name-label').textContent = mode === 'local' ? 'Player ' + (seat + 1) + ' name' : 'Player name';
-  get('match-length').hidden = mode === 'join' || seat > 0;
-  get('player-count').hidden = !(mode === 'create' || (mode === 'local' && seat === 0));
+  get('name-label').textContent = local ? 'Player ' + (seat + 1) + ' name' : 'Player name';
+  get('player-config').hidden = deskStep || rematch;
+  get('match-length').hidden = !deskStep || rematch;
+  get('player-count').hidden = !deskStep || !(mode === 'create' || mode === 'local');
   get('watch').hidden = mode !== 'join';
+  get('desk-setup').hidden = !deskStep;
+  get('garage-stage').hidden = deskStep;
+  get('pen-roster').hidden = deskStep;
+  get('room-settings').hidden = deskStep;
+  if (!deskStep && mode !== 'join') {
+    const config = rematch && session.code && session.player !== 0 ? state.rematch.config : deskChoice();
+    get('room-settings').textContent = deskLabel(config);
+  }
   setGarageAction();
   setupError();
-  select(chosen[seat], false);
-  get('pen-roster').querySelector('[aria-pressed=true]').focus({preventScroll: true});
+  if (mode === 'join') reviewRoom();
+  else get('ready').disabled = false;
+  if (deskStep) arenaPreset.focus({preventScroll: true});
+  else {
+    select(chosen[seat], false);
+    get('pen-roster').querySelector('[aria-pressed=true]').focus({preventScroll: true});
+  }
 }
 
 function setGarageAction() {
-  const nextSeat = mode === 'local' && seat + 1 < selectedPlayerCount();
+  if (deskStep) return setReadyLabel('Choose pen');
+  const nextSeat = (mode === 'local' && seat + 1 < selectedPlayerCount()) ||
+    (mode === 'rematch' && session.local && seat + 1 < state.types.length);
   setReadyLabel(nextSeat ? 'Lock in / Player ' + (seat + 2) :
-    mode === 'join' ? 'Join match' : mode === 'create' ? 'Open room' : 'Enter arena');
+    mode === 'join' ? 'Join match' : mode === 'create' ? 'Open room' :
+      mode === 'rematch' ? 'Ready for rematch' : 'Enter arena');
+}
+
+function deskChoice() {
+  return {arena: arenaPreset.value, surface: tableSurface.value};
 }
 
 get('player-count').addEventListener('change', setGarageAction);
@@ -225,8 +310,16 @@ function cancelSetup() {
 }
 
 async function enterMatch(watch = false) {
-  if (pending) return;
+  if (pending || (mode === 'join' && reviewedRoom !== roomToJoin)) return;
   void unlockSound();
+  if (deskStep) {
+    openGarage(mode, seat, false);
+    return;
+  }
+  if (mode === 'rematch') {
+    readyRematch();
+    return;
+  }
   names[seat] = get('player-name').value.trim();
   const count = ['create', 'local'].includes(mode) ? selectedPlayerCount() : 2;
   if (mode === 'local' && seat + 1 < count) {
@@ -251,6 +344,7 @@ async function enterMatch(watch = false) {
     local: mode === 'local',
     solo: mode === 'solo',
     code: roomToJoin,
+    config: deskChoice(),
   };
   setupError();
   pending = true;
@@ -267,7 +361,8 @@ async function enterMatch(watch = false) {
     startBrowserMatch(simulation, data);
     return;
   }
-  requestGame(joining ? 'join' : 'create', data, 7500, (error, response) => {
+  const payload = joining ? {code: data.code, name: data.name, pen: data.pen, watch} : {...data, ...data.config};
+  requestGame(joining ? 'join' : 'create', payload, 7500, (error, response) => {
     if (attempt !== requestId) {
       if (!error && response?.code) socket.emit('leave');
       return;
@@ -300,9 +395,9 @@ function startMatch(response) {
       pointerdown: startDrag,
       pointermove: moveDrag,
       pointerup: finishDrag,
-      pointercancel: clearAim,
-      lostpointercapture: clearAim,
-    });
+      pointercancel: event => { if (drag?.pointer === event.pointerId) clearAim(); },
+      lostpointercapture: event => { if (drag?.pointer === event.pointerId) clearAim(); },
+    }, {onCameraSettled: updateArenaPointer, onResize: clearAim});
     if (response.token) sendPresence();
     return true;
   } catch {
@@ -329,9 +424,9 @@ function startBrowserMatch(simulation, data, saved) {
   browserMatch.start();
 }
 
-function leaveMatch(destination = 'title', message) {
+function leaveMatch(destination = 'title', message, {notifyRoom = true} = {}) {
   sound.clear();
-  if (session?.code && socket.connected) socket.emit('leave');
+  if (notifyRoom && session?.code && socket.connected) socket.emit('leave');
   if (session?.code || reconnecting) {
     storeRoom();
     const url = new URL(location.href);
@@ -342,6 +437,8 @@ function leaveMatch(destination = 'title', message) {
   }
   if (browserMatch) saveLocalMatch();
   roomResume = undefined;
+  clearTimeout(resumeTimer);
+  resumeTimer = undefined;
   resumeFailures = 0;
   reconnecting = false;
   get('reconnecting').hidden = true;
@@ -367,21 +464,32 @@ function leaveMatch(destination = 'title', message) {
   if (message) notify(message);
 }
 
-function setPower(value) {
-  const power = Math.min(1, value);
+function setPower(value, dx = 0, dz = 0, grab) {
+  const pull = Math.hypot(dx, dz);
+  const lever = grab && pull >= MIN_PULL ? (grab.z * dx - grab.x * dz) / pull : 0;
+  const spec = state && profiles[state.types[state.turn]];
+  const amount = Math.min(1, value);
+  const power = spec ? amount * flickTransfer(spec, amount, lever) : amount;
   const meter = get('power');
   meter.value = power;
   get('power-text').value = Math.round(power * 100) + '%';
+  const spinHint = get('spin-hint');
+  spinHint.hidden = Math.abs(lever) < .12;
+  spinHint.value = lever < 0 ? '↻' : '↺';
+  spinHint.title = lever < 0 ? 'Clockwise spin' : 'Counterclockwise spin';
+  spinHint.setAttribute('aria-label', spinHint.title);
   const panel = meter.closest('.power');
   panel.style.setProperty('--player-ink', teamInk[state?.turn] ?? teamInk[0]);
   panel.dataset.maxed = String(power === 1);
 }
 
 function clearAim() {
+  const pointer = drag?.pointer;
   if (drag?.placing && arena && state && session) {
     arena.update(state, session.local ? state.turn : session.player);
   }
   drag = undefined;
+  if (pointer !== undefined && arena?.canvas.hasPointerCapture(pointer)) arena.canvas.releasePointerCapture(pointer);
   keyboardAim = undefined;
   rivalAim = false;
   arena?.clearAim();
@@ -397,9 +505,9 @@ function clearAim() {
 
 function canAim() {
   return session && !session.spectator && !onlineFlick && !placementPending && state?.ready && state.phase === 'aim' &&
-    (!session.code || (socket.connected && !reconnecting)) &&
+    (!session.code || playersConnected()) &&
     (turnDeadline === undefined || performance.now() < turnDeadline) &&
-    !controls.open && !cameraPicker.open && (session.local || state.turn === session.player);
+    !arena?.cameraMoving && !controls.open && !cameraPicker.open && (session.local || state.turn === session.player);
 }
 
 function updateArenaPointer() {
@@ -441,27 +549,25 @@ function clearRivalAim() {
 
 function startDrag(event) {
   if (event.button !== 0 || drag || !canAim()) return;
-  const point = arena.point(event);
-  if (!point) return;
   const pose = state.pens[state.turn];
-  const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(pose.q);
-  const delta = point.clone().sub(pose.p);
-  const half = profiles[state.types[state.turn]].length / 2;
-  const offset = THREE.MathUtils.clamp(delta.dot(axis), -half, half);
-  const grabRadius = event.pointerType === 'touch' ? .46 : .34;
-  if (delta.sub(axis.multiplyScalar(offset)).length() > grabRadius) return;
+  const point = arena.point(event, pose.p.y);
+  const contact = arena.grab(event, state.turn);
+  if (!point || !contact) return;
   clearAim();
-  const grab = {x: point.x - pose.p.x, z: point.z - pose.p.z};
+  const {offset, ...grab} = contact;
   drag = {point, offset, pointer: event.pointerId, placing: placementMode, origin: pose.p, grab};
   updateArenaPointer();
   arena.holdAim();
-  if (!drag.placing) shareAim(0, 0, grab);
+  if (!drag.placing) {
+    arena.aim(0, 0, state.turn, grab);
+    shareAim(0, 0, grab);
+  }
   arena.canvas.setPointerCapture(event.pointerId);
 }
 
 function moveDrag(event) {
   if (drag?.pointer !== event.pointerId) return;
-  const point = arena.point(event);
+  const point = arena.point(event, drag.point.y);
   if (!point) return;
   const dx = drag.point.x - point.x;
   const dz = drag.point.z - point.z;
@@ -471,7 +577,7 @@ function moveDrag(event) {
     arena.update({...state, pens}, session.local ? state.turn : session.player, {keepCamera: true});
     return;
   }
-  setPower(Math.hypot(dx, dz) / MAX_PULL);
+  setPower(Math.hypot(dx, dz) / MAX_PULL, dx, dz, drag.grab);
   arena.aim(dx, dz, state.turn, drag.grab);
   shareAim(dx, dz, drag.grab);
 }
@@ -493,7 +599,7 @@ function clearOnlineFlick() {
 function shootOnline(shot) {
   const flick = onlineFlick = {turn: state.turn};
   const player = session.player;
-  requestGame('shot', {...shot, action: state.action}, 2500, (error, accepted) => {
+  requestGame('shot', {...shot, code: session.code, action: state.action}, 2500, (error, accepted) => {
     if (onlineFlick !== flick || (!error && accepted) || state.phase === 'moving') return;
     clearOnlineFlick();
     arena.update(state, player);
@@ -517,7 +623,7 @@ function showFlickPreview(flick, shot) {
 
 function finishDrag(event) {
   if (drag?.pointer !== event.pointerId) return;
-  const point = arena.point(event);
+  const point = arena.point(event, drag.point.y);
   if (drag.placing && point) {
     const position = {x: drag.origin.x + point.x - drag.point.x, z: drag.origin.z + point.z - drag.point.z};
     const tap = Math.hypot(point.x - drag.point.x, point.z - drag.point.z) < .075;
@@ -558,12 +664,13 @@ function placePen(position) {
 function clearTurnClock() {
   clearInterval(turnClock);
   turnClock = turnDeadline = undefined;
+  pausedTurnMs = undefined;
   get('turn-clock').hidden = true;
 }
 
 function updateTurnClock() {
   const clock = get('turn-clock');
-  const remaining = Math.max(0, Math.min(TURN_MS, turnDeadline - performance.now()));
+  const remaining = pausedTurnMs ?? Math.max(0, Math.min(TURN_MS, turnDeadline - performance.now()));
   const seconds = Math.ceil(remaining / 1000);
   clock.style.setProperty('--time-left', remaining / TURN_MS);
   if (clock.getAttribute('aria-valuenow') !== String(seconds)) {
@@ -693,16 +800,58 @@ function showResult(next, previous) {
   get('result-score').textContent = next.score.join('  /  ');
   get('result').style.setProperty('--winner', teamInk[winner] ?? teamInk[0]);
   get('next').hidden = !done || Boolean(session.spectator);
+  get('rematch-status').hidden = !done || Boolean(session.spectator) || !session.code;
   get('next').disabled = false;
   rematchPending = false;
   get('result').hidden = false;
-  if (done) (session.spectator ? get('result-exit') : get('next')).focus({preventScroll: true});
+  if (done) {
+    syncRematch();
+    (session.spectator || get('next').disabled ? get('result-exit') : get('next')).focus({preventScroll: true});
+  }
+}
+
+function syncRematch() {
+  const ready = state.rematch?.ready;
+  const locked = ready?.[session.player];
+  const waitingForHost = session.code && session.player !== 0 && !state.rematch;
+  get('next').disabled = rematchPending || !playersConnected() || Boolean(locked || waitingForHost);
+  get('rematch-status').textContent = state.rematch ?
+    deskLabel(state.rematch.config) + ' · ' + ready.filter(Boolean).length + ' of ' + state.types.length + ' ready' :
+    waitingForHost ? 'Waiting for the host to choose the rematch table.' : '';
+}
+
+function readyRematch() {
+  if (state?.phase !== 'won' || !playersConnected() || rematchPending) return;
+  if (browserMatch) {
+    if (session.local && seat + 1 < state.types.length) {
+      openGarage('rematch', seat + 1, false);
+      return;
+    }
+    show('game', false);
+    browserMatch.next({pens: chosen.slice(0, state.types.length), config: deskChoice()});
+    return;
+  }
+  const match = session;
+  rematchPending = true;
+  get('ready').disabled = true;
+  requestGame('rematch', {
+    code: session.code, action: state.action, pen: chosen[seat],
+    config: session.player === 0 ? deskChoice() : undefined,
+  }, 2500, (error, accepted) => {
+    if (session !== match || state.phase !== 'won') return;
+    rematchPending = false;
+    get('ready').disabled = false;
+    if (accepted || state.rematch?.ready[session.player]) {
+      show('game', false);
+      syncRematch();
+    } else setupError(error ? 'The server did not respond. Try again.' : 'The rematch could not be saved. Try again.');
+  });
 }
 
 function refreshHud(next) {
   updateArenaPointer();
   const markup = JSON.stringify([next.phase, next.turn, next.round, next.score, next.target, next.names,
-    next.types, next.ready, next.connected, next.away, next.fallen, Boolean(rivalAim),
+    next.types, next.config, next.ready, next.connected, next.away, next.fallen, Boolean(rivalAim),
     next.canPlace, placementMode, placementPending, reconnecting]);
   if (markup === readyMarkup) return;
   readyMarkup = markup;
@@ -719,6 +868,7 @@ function refreshHud(next) {
   }
   get('round').textContent = 'ROUND ' + String(next.round).padStart(2, '0');
   get('goal').textContent = 'FIRST TO ' + next.target;
+  get('match-desk').textContent = deskLabel(next.config);
   const status = get('status');
   get('place-hand').hidden = !placementMode || reconnecting;
   status.style.setProperty('--turn-color', teamInk[next.turn]);
@@ -730,7 +880,7 @@ function refreshHud(next) {
   } else if (next.phase === 'drop') {
     label = 'Pens dropping';
     hint = 'Get ready to flick.';
-  } else if (reconnecting) {
+  } else if (!playersConnected()) {
     label = 'Rival reconnecting';
     hint = 'Your match will resume when they return.';
   } else if (next.phase === 'aim') {
@@ -753,9 +903,15 @@ function refreshHud(next) {
 function receiveState(next) {
   if (!session || !arena) return;
   const previous = state;
+  if (previous && next.action < previous.action) return;
+  next.config ??= previous?.config;
   state = next;
+  if (mode === 'rematch' && currentScreen === 'garage' && (next.phase !== 'won' || next.rematch?.ready[session.player])) {
+    show('game', false);
+  }
   if (next.phase === 'aim' && Number.isFinite(next.turnRemainingMs)) {
     turnDeadline = performance.now() + next.turnRemainingMs;
+    pausedTurnMs = playersConnected() ? undefined : next.turnRemainingMs;
     const clock = get('turn-clock');
     const nameLine = playerTiles[next.turn].querySelector('.player-name-line');
     if (clock.parentElement !== nameLine) nameLine.append(clock);
@@ -771,7 +927,7 @@ function receiveState(next) {
   if (next.phase !== 'aim' || previous?.turn !== next.turn || reconnecting || next.away?.[next.turn]) {
     clearRivalAim();
   }
-  if (onlineFlick && (next.turn !== onlineFlick.turn || ['round', 'won', 'drop'].includes(next.phase) || reconnecting)) {
+  if (onlineFlick && (next.turn !== onlineFlick.turn || next.phase !== 'aim' || reconnecting)) {
     clearOnlineFlick();
   }
   if (!onlineFlick?.stop) {
@@ -781,7 +937,8 @@ function receiveState(next) {
   get('lobby').hidden = next.ready || Boolean(session.spectator);
   if (!next.ready && !session.spectator) {
     showLobbyCode(session.code);
-    get('lobby-seats').textContent = next.names.filter(Boolean).length + ' of ' + next.types.length + ' seats filled. Share the invite to start.';
+    get('lobby-seats').textContent = deskLabel(next.config) + ' · ' +
+      next.names.filter(Boolean).length + ' of ' + next.types.length + ' seats filled.';
   }
   if (next.ready && next.phase === 'drop' && (!previous?.ready || previous.phase !== 'drop')) void sound.play('bell');
   if (previous?.phase !== next.phase || previous.turn !== next.turn || reconnecting) {
@@ -789,7 +946,7 @@ function receiveState(next) {
   }
   if (['round', 'won'].includes(next.phase)) {
     if (previous?.phase !== next.phase) showResult(next, previous ?? next);
-    get('next').disabled = rematchPending || !playersConnected();
+    if (next.phase === 'won') syncRematch();
     if (next.phase === 'round' && Number.isFinite(next.roundRemainingMs)) {
       roundDeadline = performance.now() + next.roundRemainingMs;
       syncRoundChoices();
@@ -820,13 +977,13 @@ function showLobbyCode(code) {
 
 function playPenSounds(cues) {
   if (!session) return;
-  for (const {kind, x, strength} of cues) {
-    const pan = THREE.MathUtils.clamp(x / DESK_WIDTH, -.45, .45);
-    void sound.play(kind, {strength, pan});
+  for (const {kind, x, strength, surface} of cues) {
+    const pan = THREE.MathUtils.clamp(x / (arenas[state?.config?.arena]?.width ?? arenas.classic.width), -.45, .45);
+    void sound.play(kind, {strength, pan, surface});
   }
 }
 
-socket.on('state', next => { if (session?.code) receiveState(next); });
+socket.on('state', next => { if (session?.code && session.code === next.code) receiveState(next); });
 socket.on('aim', aim => {
   if (!session?.code || !state?.ready || state.phase !== 'aim' ||
       state.turn === session.player || reconnecting || onlineFlick) return;
@@ -838,7 +995,7 @@ socket.on('aim', aim => {
 });
 socket.on('flick', shot => {
   if (!session?.code || !state?.ready || state.phase !== 'aim' ||
-      (shot.action !== undefined && shot.action !== state.action) ||
+      shot.code !== session.code || shot.action !== state.action ||
       state.turn !== shot.turn || session.player === shot.turn || onlineFlick) return;
   const flick = onlineFlick = {turn: shot.turn, id: shot.id};
   clearRivalAim();
@@ -851,16 +1008,21 @@ socket.on('flick-cancel', id => {
   refreshHud(state);
 });
 socket.on('pen-sounds', cues => { if (session?.code) playPenSounds(cues); });
-socket.on('ended', message => { if (session?.code) leaveMatch('online', message); });
-socket.on('disconnect', () => {
-  if (!session?.code) return;
+socket.on('ended', message => {
+  if (session?.code) leaveMatch('online', message, {notifyRoom: false});
+});
+socket.on('disconnect', reason => {
+  if (!savedRoom) return;
   roomResume = undefined;
   clearOnlineFlick();
   clearRivalAim();
   clearAim();
   reconnecting = true;
+  if (turnDeadline !== undefined) pausedTurnMs ??= Math.max(0, turnDeadline - performance.now());
   rematchPending = false;
   get('reconnecting').hidden = false;
+  if (state) refreshHud(state);
+  if (reason === 'io server disconnect') scheduleResume();
 });
 
 function storeRoom(room) {
@@ -873,23 +1035,36 @@ function storeRoom(room) {
   }
 }
 
+function scheduleResume() {
+  if (resumeTimer !== undefined || !savedRoom) return;
+  const delay = Math.min(8000, 500 * 2 ** Math.min(resumeFailures++, 4));
+  resumeTimer = setTimeout(() => {
+    resumeTimer = undefined;
+    if (document.hidden || !savedRoom) return;
+    if (!socket.connected && !socket.active) socket.connect();
+    else resumeRoom();
+  }, delay);
+}
+
 function resumeRoom() {
   const watching = session?.spectator || savedRoom?.spectator;
-  if (!socket.connected || document.hidden || (!savedRoom && !watching) || roomResume) return;
+  if (document.hidden || (!savedRoom && !watching) || roomResume) return;
+  if (!socket.connected) {
+    if (!socket.active) socket.connect();
+    return;
+  }
+  clearTimeout(resumeTimer);
+  resumeTimer = undefined;
   reconnecting = true;
   get('reconnecting').hidden = false;
   const attempt = roomResume = {};
   const credentials = watching ? {code: session?.code ?? savedRoom.code, watch: true} : savedRoom;
-  requestGame(watching ? 'join' : 'resume', credentials, 7500, (error, response) => {
+  requestGame(watching ? 'join' : 'resume', credentials, 5000, (error, response) => {
     if (roomResume !== attempt) return;
     roomResume = undefined;
-    if (error && !socket.connected) return;
-    if (error || response?.error) {
-      if (++resumeFailures < 3) {
-        socket.disconnect().connect();
-        return;
-      }
-      leaveMatch('online', response?.error || 'Could not reconnect to the room. Create a new invite.');
+    if (error || !response?.code) {
+      if (response?.terminal) leaveMatch('online', response.error, {notifyRoom: false});
+      else scheduleResume();
       return;
     }
     resumeFailures = 0;
@@ -907,9 +1082,9 @@ function sendPresence(checkConnection = false) {
     return;
   }
   const id = socket.id;
-  requestGame('presence', {away: false}, 2500, error => {
-    if (error && session?.token && socket.connected && socket.id === id && !document.hidden) {
-      socket.disconnect().connect();
+  requestGame('presence', {away: false}, 5000, (error, present) => {
+    if ((error || present === false) && session?.token && socket.connected && socket.id === id && !document.hidden) {
+      resumeRoom();
     }
   });
 }
@@ -1000,9 +1175,11 @@ get('join-form').onsubmit = event => {
   openGarage('join');
 };
 get('garage-back').onclick = () => {
-  if (pending) return;
-  names[seat] = get('player-name').value.trim();
-  if (seat) openGarage('local', seat - 1);
+  if (pending || rematchPending) return;
+  if (!deskStep && mode !== 'rematch') names[seat] = get('player-name').value.trim();
+  if ((mode === 'local' || (mode === 'rematch' && session.local)) && seat > 0) openGarage(mode, seat - 1, false);
+  else if (!deskStep && mode !== 'join' && (mode !== 'rematch' || session.player === 0)) openGarage(mode, 0, true);
+  else if (mode === 'rematch') show('game', false);
   else show(mode === 'join' || mode === 'create' ? 'online' : 'title');
 };
 get('ready').onclick = () => enterMatch();
@@ -1026,18 +1203,17 @@ get('sound').onclick = async () => {
 };
 get('exit').onclick = get('result-exit').onclick = () => leaveMatch();
 get('next').onclick = () => {
-  if (!session || session.spectator || rematchPending || state?.phase !== 'won' || !playersConnected()) return;
-  rematchPending = true;
-  get('next').disabled = true;
-  if (browserMatch) browserMatch.next();
-  else requestGame('next', {action: state.action}, 2500, (error, accepted) => {
-    if (!session || state?.phase !== 'won' || (!error && accepted)) return;
-    rematchPending = false;
-    get('next').disabled = !playersConnected();
-    if (error) notify('The server did not respond. Try the rematch again.');
-  });
+  if (!session || session.spectator || get('next').disabled || state?.phase !== 'won') return;
+  const chooseDesk = !session.code || session.player === 0;
+  const config = matchConfig(state.rematch?.config ?? state.config);
+  arenaPreset.value = config.arena;
+  tableSurface.value = config.surface;
+  showDeskSelection();
+  state.types.forEach((type, index) => { chosen[index] = type; });
+  openGarage('rematch', session.local ? 0 : session.player, chooseDesk);
 };
 function selectCamera(button) {
+  clearAim();
   arena?.setView(button.dataset.cameraView);
   get('camera-label').textContent = button.textContent;
   for (const choice of cameraButtons) choice.setAttribute('aria-pressed', String(choice === button));

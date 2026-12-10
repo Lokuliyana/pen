@@ -1,7 +1,8 @@
 import {MathUtils, Spherical, Vector3} from 'three';
+import {arenas} from './arena-config.js';
 
 export const phonePortraitQuery = '(max-width: 700px) and (orientation: portrait)';
-export const DEFAULT_CAMERA_VIEW = 'pov';
+export const DEFAULT_CAMERA_VIEW = 'table';
 
 export function createCameraRig(camera, portraitWall) {
   const phonePortrait = matchMedia(phonePortraitQuery);
@@ -9,81 +10,62 @@ export function createCameraRig(camera, portraitWall) {
   const focus = new Vector3();
   const offset = new Vector3();
   const shownFocus = new Vector3();
+  const right = new Vector3();
+  const up = new Vector3();
+  const corner = new Vector3();
   const goalOrbit = new Spherical();
   const orbit = new Spherical();
   let view = DEFAULT_CAMERA_VIEW;
-  let pens;
+  let arena = arenas.classic;
   let player = 0;
+  let players = 2;
   let previousFrame;
   let held = false;
+  let moving = false;
 
   function frame(now) {
     if (held) return false;
     const aspect = camera.aspect;
-    const phone = phonePortrait.matches;
-    const narrow = phone || aspect < .92;
-    const scale = narrow ? Math.max(1, .72 / aspect) : Math.max(1, 1.15 / aspect);
-    portraitWall.visible = phone && view !== 'pov';
-    let fov = 38;
-    focus.set(0, .50, 0);
-
+    const narrow = phonePortrait.matches || aspect < .92;
+    const sideways = aspect < arena.width / arena.depth && aspect < 1;
+    portraitWall.visible = phonePortrait.matches && view !== 'pov';
+    let fov = narrow ? 49 : 39;
+    focus.set(0, .15, 0);
     if (view === 'top') {
-      focus.y = -.08;
-      if (narrow) offset.set(.02 * scale, 12.7 * scale + .08, 0);
-      else offset.set(0, 11.9 * scale + .08, .02 * scale);
+      offset.set(sideways ? .001 : 0, 1, sideways ? 0 : .001);
+      fov = 24;
+    } else if (view === 'pov') {
+      const side = players === 3 && player === 2 ? 0 : player % 2 ? 1 : -1;
+      const end = players === 2 ? .12 : player < 2 ? .40 : -.40;
+      offset.set(side, narrow ? 1.2 : .86, side ? end : .86);
+      fov = narrow ? 52 : 44;
     } else if (view === 'wide') {
-      if (phone) {
-        offset.set(11.7, 11.5, 5);
-        fov = MathUtils.radToDeg(2 * Math.atan(Math.max(.53, .59 * .62 / aspect)));
-      } else {
-        offset.set(1.8 * scale, 10 * scale, 12.7 * scale);
-        fov = 44;
-      }
-    } else if ((view === 'pov' || view === 'close') && pens?.length > 2) {
-      focus.set(0, .06, 0);
-      if (view === 'pov') {
-        const own = pens[player] ?? pens[0];
-        offset.set((own.x < 0 ? -5.3 : 5.3) * scale, 8.9 * scale, (own.z < 0 ? -3.4 : 3.4) * scale);
-      } else offset.set(2.7 * scale, 8.3 * scale, 7.9 * scale);
-      fov = phone ? 49 : 44;
-    } else if ((view === 'pov' || view === 'close') && pens) {
-      const own = pens[player];
-      const rival = pens[1 - player];
-      const dx = rival.x - own.x;
-      const dz = rival.z - own.z;
-      const gap = Math.hypot(dx, dz);
-
-      if (view === 'pov') {
-        focus.set(own.x + dx * .58, .08, own.z + dz * .58);
-        const direction = gap > .15 ? Math.atan2(dx, dz) : (player === 0 ? Math.PI / 2 : -Math.PI / 2);
-        const fit = Math.max(1, .85 / aspect, Math.min(1.3, gap / 3.4));
-        const backZ = -Math.cos(direction);
-        // Stay on the desk side of the chalkboard wall, even when a pen is at the rear edge.
-        const wallDistance = backZ < 0 ? (focus.z + 6.55) / -backZ : Infinity;
-        const distance = Math.min(5.55 * fit, wallDistance);
-        offset.set(-Math.sin(direction) * distance, 3.8 * fit, backZ * distance);
-        fov = phone ? 49 : 44;
-      } else {
-        focus.set((own.x + rival.x) / 2, .04, (own.z + rival.z) / 2);
-        const distance = Math.max(4.55, gap * 1.15 / Math.min(1, aspect));
-        if (phone) offset.set(.65 * distance, .82 * distance, .48 * distance);
-        else offset.set(.16 * distance, .83 * distance, .82 * distance);
-        fov = 39;
-      }
-    } else if (phone) {
-      focus.y = -.05;
-      offset.set(9.2, 8.65, 3.1);
-      fov = MathUtils.radToDeg(2 * Math.atan(Math.max(.44, .51 * .62 / aspect)));
-    } else if (narrow) {
-      focus.y = -.08;
-      offset.set(4.5 * scale, 10.3 * scale + .08, 0);
+      offset.set(sideways ? .85 : .20, 1.02, sideways ? .35 : 1.25);
+      fov = narrow ? 55 : 46;
+    } else if (view === 'close') {
+      offset.set(sideways ? .85 : .15, .85, sideways ? .30 : .8);
     } else {
-      offset.set(0, 6.9 * scale - .50, 7.4 * scale);
+      offset.set(sideways ? .90 : .04, 1, sideways ? .42 : .90);
     }
-
-    goalOrbit.setFromVector3(offset);
+    offset.normalize();
+    right.set(offset.z, 0, -offset.x).normalize();
+    up.crossVectors(offset, right);
+    const tangent = Math.tan(MathUtils.degToRad(fov / 2));
+    // Fit every corner of the play area plus a margin for the height of a resting pen.
+    let distance = 0;
+    const inset = view === 'wide' ? .65 : view === 'close' ? .92 : .84;
+    for (const x of [-arena.width / 2, arena.width / 2]) {
+      for (const z of [-arena.depth / 2, arena.depth / 2]) {
+        for (const y of [0, .22]) {
+          corner.set(x, y, z).sub(focus);
+          const fit = Math.max(Math.abs(corner.dot(right)) / aspect, Math.abs(corner.dot(up))) / (tangent * inset);
+          distance = Math.max(distance, corner.dot(offset) + fit);
+        }
+      }
+    }
+    goalOrbit.setFromVector3(offset.multiplyScalar(distance));
     const mix = previousFrame === undefined || reduceMotion.matches
-      ? 1 : 1 - Math.exp(-Math.min(now - previousFrame, 35) / 72);
+      ? 1 : 1 - Math.exp(-Math.min(now - previousFrame, 100) / 72);
     previousFrame = now;
     const turn = MathUtils.euclideanModulo(goalOrbit.theta - orbit.theta + Math.PI, 2 * Math.PI) - Math.PI;
     orbit.theta += turn * mix;
@@ -99,26 +81,33 @@ export function createCameraRig(camera, portraitWall) {
     camera.position.setFromSpherical(orbit).add(shownFocus);
     camera.lookAt(shownFocus);
     camera.updateMatrixWorld();
-    return Math.abs(turn * (1 - mix)) > .001 || Math.abs(goalOrbit.phi - orbit.phi) > .001 ||
+    moving = Math.abs(turn * (1 - mix)) > .001 || Math.abs(goalOrbit.phi - orbit.phi) > .001 ||
       Math.abs(goalOrbit.radius - orbit.radius) > .005 || shownFocus.distanceToSquared(focus) > .000025 ||
       Math.abs(camera.fov - fov) > .01;
+    return moving;
   }
 
   return {
     frame,
+    get moving() { return moving; },
     track(state, perspectivePlayer) {
-      player = perspectivePlayer ?? state.turn;
-      if (state.phase === 'drop') pens = undefined;
-      else if (state.ready && (state.phase === 'aim' || !pens)) {
-        pens = state.pens.map(pen => pen.p);
-      }
+      const preset = arenas[state.config?.arena] ?? arenas.classic;
+      const nextPlayer = perspectivePlayer ?? state.turn ?? 0;
+      if (preset !== arena || (view === 'pov' && nextPlayer !== player)) moving = true;
+      arena = preset;
+      player = nextPlayer;
+      players = state.pens.length;
     },
-    select(value) { view = value; },
+    select(value) {
+      if (view !== value) moving = true;
+      view = value;
+    },
     hold(value) { held = value; },
     reset() {
       view = DEFAULT_CAMERA_VIEW;
-      pens = undefined;
+      arena = arenas.classic;
       held = false;
+      moving = false;
       previousFrame = undefined;
     },
   };

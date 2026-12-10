@@ -32,12 +32,17 @@ function physicsFrames(step, render) {
       step(previousTime);
       if (render()) frame = requestAnimationFrame(update);
     },
-    stop() { cancelAnimationFrame(frame); },
+    stop() {
+      cancelAnimationFrame(frame);
+      frame = undefined;
+    },
   };
 }
 
 export function createBrowserMatch(data, publish, playSounds, {saved, save} = {}) {
-  const game = new Match(data.target, data.pens ?? [data.pen, data.otherPen], {scatter: data.scatter === true});
+  const game = new Match(data.target, data.pens ?? [data.pen, data.otherPen], {
+    scatter: data.scatter === true, ...data.config,
+  });
   let motion = saved?.motion;
   if (saved?.checkpoint) {
     game.restore(saved.checkpoint);
@@ -121,12 +126,12 @@ export function createBrowserMatch(data, publish, playSounds, {saved, save} = {}
     return ['moving', 'drop'].includes(game.phase) || (data.solo && game.phase === 'aim' && game.turn === 1);
   });
 
-  function advance() {
+  function advance(pens = nextPens, config) {
     if (data.solo && game.phase === 'round') {
       const rival = nextPens[0] ?? game.types[0];
       nextPens[1] = rookCounters[rival].find(type => type !== game.types[1]);
     }
-    if (!game.next(nextPens)) return;
+    if (!game.next(pens, config)) return;
     clearTimeout(nextRoundTimer);
     nextRoundTimer = roundDeadline = undefined;
     nextPens = [];
@@ -158,8 +163,8 @@ export function createBrowserMatch(data, publish, playSounds, {saved, save} = {}
         publishState();
       }
     },
-    next() {
-      if (game.phase === 'won') advance();
+    next({pens, config} = {}) {
+      if (game.phase === 'won') advance(pens, config);
     },
     dispose() {
       clearTimeout(nextRoundTimer);
@@ -171,7 +176,7 @@ export function createBrowserMatch(data, publish, playSounds, {saved, save} = {}
 }
 
 export function previewFlick(state, data, render) {
-  const game = new Match(state.target, state.types);
+  const game = new Match(state.target, state.types, state.config);
   game.restoreAim(state);
   if (!game.shot(state.turn, data)) {
     game.dispose();

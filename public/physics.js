@@ -1,6 +1,6 @@
-import {profiles, validPen} from './profiles.js';
-import {DESK_WIDTH, DESK_DEPTH, FLOOR_Y, MIN_PULL, MAX_PULL} from './arena-config.js';
-import {deskParts, nearbyDesks, playingDesk} from './classroom-desks.js';
+import {flickTransfer, profiles, validPen} from './profiles.js';
+import {arenas, DESK_WIDTH, DESK_DEPTH, FLOOR_Y, matchConfig, MIN_PULL, MAX_PULL, surfaces} from './arena-config.js';
+import {classroomDesks, deskParts} from './classroom-desks.js';
 import {HULL_PADDING, penHulls} from './pen-hulls.js';
 import R from '@dimforge/rapier3d-compat/rapier.es.js';
 
@@ -16,6 +16,7 @@ const NO_ROTATION = {x: 0, y: 0, z: 0, w: 1};
 const TABLE_HEIGHT = .11;
 const QUIET_SECONDS = .28;
 const MAX_SHOT_SECONDS = 4.5;
+const MAX_ANGULAR_SPEED = 85;
 const HIT_FORCE_THRESHOLD = 8;
 const MAX_DROP_SECONDS = 2.8;
 // On-desk pens use forgiving horizontal contacts. Falling hulls interact with furniture instead.
@@ -26,15 +27,15 @@ const FURNITURE = 0x0004000a;
 
 function isSettled(body) {
   if (body.isSleeping()) return true;
-  const velocity = body.linvel();
-  return Math.hypot(velocity.x, velocity.z) < .15 &&
-    Math.abs(body.angvel().y) < .22;
+  const v = body.linvel();
+  const w = body.angvel();
+  return Math.hypot(v.x, v.y, v.z) < .06 && Math.hypot(w.x, w.y, w.z) < .18;
 }
 
-function distanceToDeskEdge({x, z}, dx, dz) {
+function distanceToDeskEdge({x, z}, dx, dz, {width, depth}) {
   return Math.min(
-    dx ? (Math.sign(dx) * WIDTH / 2 - x) / dx : Infinity,
-    dz ? (Math.sign(dz) * DEPTH / 2 - z) / dz : Infinity
+    dx ? (Math.sign(dx) * width / 2 - x) / dx : Infinity,
+    dz ? (Math.sign(dz) * depth / 2 - z) / dz : Infinity
   );
 }
 
@@ -51,11 +52,11 @@ function penInertia({length, mass, radius}) {
   return {x: along, y: across, z: across};
 }
 
-function addDesk(world, layout) {
+function addDesk(world, layout, surfaceFriction = .43) {
   const {top, apron, legs, legHeight, legBaseRadius} = deskParts(layout);
-  const desk = [top, apron].map(({size, position}) => world.createCollider(
+  const desk = [top, apron].map(({size, position}, index) => world.createCollider(
     R.ColliderDesc.cuboid(...size.map(length => length / 2))
-      .setTranslation(...position).setFriction(.43).setCollisionGroups(FURNITURE)
+      .setTranslation(...position).setFriction(index === 0 ? surfaceFriction : .43).setCollisionGroups(FURNITURE)
   ));
   for (const position of legs) {
     const leg = R.ColliderDesc.cylinder(legHeight / 2, legBaseRadius)
@@ -65,17 +66,17 @@ function addDesk(world, layout) {
   return desk;
 }
 
-function startingPens(count) {
+function startingPens(types, {width, depth}) {
+  const count = types.length;
+  const extent = Math.max(...types.map(type => profiles[type].length / 2 + HULL_PADDING));
+  const x = Math.min(width * .225, width / 2 - extent - .12);
+  const z = Math.min(depth * .235, depth / 2 - extent - .12);
   if (count === 2) {
-    return [{x: -1.45, z: 0, angle: -.28}, {x: 1.45, z: 0, angle: .58}];
+    const separation = Math.min(width * (1.45 / WIDTH), x);
+    return [{x: -separation, z: 0, angle: -.28}, {x: separation, z: 0, angle: .58}];
   }
-  const slots = count === 3 ?
-    [[-1.6, -.85], [1.6, -.85], [0, .94]] : [[-1.61, -.92], [1.61, -.92], [-1.61, .92], [1.61, .92]];
-  const shift = Math.floor(Math.random() * count);
-  return slots.map((_, index) => {
-    const [x, z] = slots[(index + shift) % count];
-    return {x: x + (Math.random() - .5) * .52, z: z + (Math.random() - .5) * .42, angle: Math.random() * Math.PI * 2};
-  });
+  const slots = count === 3 ? [[-x, -z], [x, -z], [0, z]] : [[-x, -z], [x, -z], [-x, z], [x, z]];
+  return slots.map(([x, z]) => ({x, z, angle: 0}));
 }
 
 function dropRelease(types) {
@@ -104,10 +105,11 @@ function dropRelease(types) {
 }
 
 export class Match {
-  constructor(target = 5, types = ['classic', 'slim'], {scatter = false} = {}) {
+  constructor(target = 5, types = ['classic', 'slim'], {scatter = false, ...config} = {}) {
     this.types = types.map(validPen);
     this.target = target;
     this.scatter = scatter;
+    this.config = Object.freeze(matchConfig(config));
     this.score = this.types.map(() => 0);
     this.round = 1;
     this.contactEvents = new R.EventQueue(true);
@@ -118,14 +120,18 @@ export class Match {
     this.world?.free();
     this.world = new R.World({x: 0, y: -9.81, z: 0});
     this.world.timestep = DT;
-    [this.desk] = addDesk(this.world, playingDesk);
-    this.nearbyFurniture = new Map(nearbyDesks.flatMap(desk => addDesk(this.world, desk))
+    this.arena = arenas[this.config.arena];
+    this.surface = surfaces[this.config.surface];
+    this.surfaceGrip = Math.sqrt(this.surface.friction / surfaces.classic.friction);
+    const {playing, nearby} = classroomDesks(this.config.arena);
+    [this.desk] = addDesk(this.world, playing, this.surface.friction);
+    this.nearbyFurniture = new Map(nearby.flatMap(desk => addDesk(this.world, desk))
       .map(collider => [collider.handle, collider]));
     this.floor = this.world.createCollider(R.ColliderDesc.cuboid(30, .1, 30)
       .setTranslation(0, FLOOR_Y - .1, 0)
       .setFriction(.62).setCollisionGroups(FURNITURE));
     const dropping = Boolean(release);
-    const starts = dropping ? null : startingPens(this.types.length);
+    const starts = dropping ? null : startingPens(this.types, this.arena);
     this.pens = this.types.map((type, index) => {
       const {x, z, angle} = starts?.[index] ?? {x: 0, z: 0, angle: 0};
       const position = release?.[index].p ?? {x, y: TABLE_HEIGHT, z};
@@ -145,7 +151,7 @@ export class Match {
           .enabledRotations(dropping, true, dropping)
           .setGravityScale(dropping ? 1 : 0)
           .setLinearDamping(dropping ? .42 : .66 + spec.damping)
-          .setAngularDamping(dropping ? .90 : .9 + spec.spin)
+          .setAngularDamping(dropping ? .90 : (.9 + spec.spin) * this.surfaceGrip)
           .setCcdEnabled(true)
       );
       this.world.createCollider(
@@ -218,7 +224,7 @@ export class Match {
     const q = body.rotation();
     const yaw = Math.atan2(2 * (q.y * q.w - q.x * q.z), 1 - 2 * (q.y * q.y + q.z * q.z));
     const inset = (value, edge) => Math.max(-edge + .002, Math.min(value, edge - .002));
-    body.setTranslation({x: inset(x, WIDTH / 2), y: TABLE_HEIGHT, z: inset(z, DEPTH / 2)}, false);
+    body.setTranslation({x: inset(x, this.arena.width / 2), y: TABLE_HEIGHT, z: inset(z, this.arena.depth / 2)}, false);
     body.setRotation({x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2)}, false);
     this.useTabletopMotion(body, index);
     this.offDesk[index] = false;
@@ -228,7 +234,7 @@ export class Match {
   useTabletopMotion(body, index) {
     const spec = profiles[this.types[index]];
     body.setLinearDamping(.66 + spec.damping);
-    body.setAngularDamping(.9 + spec.spin);
+    body.setAngularDamping((.9 + spec.spin) * this.surfaceGrip);
     body.setGravityScale(0, false);
     body.setEnabledTranslations(true, false, true, false);
     body.setEnabledRotations(false, true, false, false);
@@ -256,8 +262,14 @@ export class Match {
     const ax = 1 - 2 * (q.y * q.y + q.z * q.z);
     const az = 2 * (q.x * q.z - q.w * q.y);
     const spec = profiles[this.types[player]];
-    const force = Math.min(length, MAX_PULL) * .81 * Math.sqrt(spec.mass / .12);
-    const lever = offset * .43;
+    const lever = Math.max(-spec.length / 2, Math.min(spec.length / 2, offset));
+    const momentArm = lever * (az * dx / length - ax * dz / length);
+    const pull = Math.min(length, MAX_PULL);
+    // Fast, off-axis strikes transfer less energy through the rounded barrel.
+    const transfer = flickTransfer(spec, pull / MAX_PULL, momentArm);
+    // Budget the same launch energy as a center flick, including the rotational term.
+    const force = pull * .81 * Math.sqrt(spec.mass / .12) * transfer /
+      Math.sqrt(1 + spec.mass * momentArm ** 2 / penInertia(spec).y);
     body.applyImpulseAtPoint(
       {x: dx / length * force, y: 0, z: dz / length * force},
       {x: x + ax * lever, y, z: z + az * lever},
@@ -295,8 +307,8 @@ export class Match {
       if (distance < .01) continue;
       const dx = x / distance;
       const dz = z / distance;
-      const ownEdge = distanceToDeskEdge(pen, dx, dz);
-      const rivalEdge = distanceToDeskEdge(rival, dx, dz);
+      const ownEdge = distanceToDeskEdge(pen, dx, dz, this.arena);
+      const rivalEdge = distanceToDeskEdge(rival, dx, dz, this.arena);
       const cost = rivalEdge + Math.abs(offset) * 1.15 + Math.max(0, distance + .4 - ownEdge) * 3;
       if (!best || cost < best.cost) best = {dx, dz, distance, ownEdge, rivalEdge, cost};
     }
@@ -329,8 +341,8 @@ export class Match {
     const spec = profiles[this.types[player]];
     const {y, w} = body.rotation();
     const half = spec.length / 2;
-    if (Math.abs(x) + Math.abs(1 - 2 * y * y) * half + spec.radius > WIDTH / 2 ||
-        Math.abs(z) + Math.abs(2 * w * y) * half + spec.radius > DEPTH / 2) return false;
+    if (Math.abs(x) + Math.abs(1 - 2 * y * y) * half + spec.radius > this.arena.width / 2 ||
+        Math.abs(z) + Math.abs(2 * w * y) * half + spec.radius > this.arena.depth / 2) return false;
 
     this.world.propagateModifiedBodyPositionsToColliders();
     const collider = body.collider(0);
@@ -373,6 +385,11 @@ export class Match {
   }
 
   restore(checkpoint) {
+    const config = matchConfig(checkpoint.config);
+    if (config.arena !== this.config.arena || config.surface !== this.config.surface) {
+      this.config = Object.freeze(config);
+      if (checkpoint.phase !== 'drop' || !checkpoint.release) this.reset(null);
+    }
     if (checkpoint.phase === 'drop' && checkpoint.release) {
       this.reset(checkpoint.release);
       this.turn = checkpoint.turn;
@@ -401,7 +418,9 @@ export class Match {
         return handle === first || handle === second;
       });
       if (!pen) return;
-      sounds.push({kind: 'hit', x: pen.translation().x, strength: Math.min(1, force / 45)});
+      const onDesk = first === this.desk.handle || second === this.desk.handle;
+      sounds.push({kind: 'hit', x: pen.translation().x, strength: Math.min(1, force / 45),
+        surface: onDesk ? this.config.surface : undefined});
       this.lastHit = this.dropElapsed;
     });
     const settled = this.pens.every(body => {
@@ -414,13 +433,34 @@ export class Match {
       if (this.dropLanding) {
         this.restoreAim({pens: this.dropLanding, turn: this.turn});
       } else {
-        this.pens.forEach((body, index) => this.restoreTabletop(body, index));
-        this.stopPens();
-        this.release = null;
-        this.phase = 'aim';
+        this.landOpeningPens();
       }
     }
     return sounds;
+  }
+
+  landOpeningPens() {
+    const {width, depth} = this.arena;
+    const fallback = startingPens(this.types, this.arena);
+    this.pens.forEach((body, index) => this.restoreTabletop(body, index));
+    this.world.propagateModifiedBodyPositionsToColliders();
+    const clear = this.pens.every((body, index) => {
+      const collider = body.collider(0);
+      const {x, z} = body.translation();
+      const {y, w} = body.rotation();
+      const {length, radius} = profiles[this.types[index]];
+      if (Math.abs(x) + Math.abs(1 - 2 * y * y) * length / 2 + radius > width / 2 ||
+          Math.abs(z) + Math.abs(2 * w * y) * length / 2 + radius > depth / 2) return false;
+      return this.pens.slice(0, index).every(other => !collider.contactCollider(other.collider(0), .02));
+    });
+    if (!clear) for (const [index, {x, z, angle}] of fallback.entries()) {
+      const body = this.pens[index];
+      body.setTranslation({x, y: TABLE_HEIGHT, z}, false);
+      body.setRotation({x: 0, y: Math.sin(angle / 2), z: 0, w: Math.cos(angle / 2)}, false);
+    }
+    this.stopPens();
+    this.release = null;
+    this.phase = 'aim';
   }
 
   tick() {
@@ -455,6 +495,17 @@ export class Match {
         this.nearbyContact[index] = furniture;
         return;
       }
+      if (first === this.desk.handle || second === this.desk.handle) {
+        const hull = first === this.desk.handle ? second : first;
+        const pen = this.pens.find(body => body.collider(1).handle === hull);
+        const force = event.totalForceMagnitude();
+        if (pen && force > HIT_FORCE_THRESHOLD && this.elapsed - this.lastHit >= .09) {
+          this.lastHit = this.elapsed;
+          sounds.push({kind: 'hit', x: pen.translation().x, strength: Math.min(1, force / 65),
+            surface: this.config.surface});
+        }
+        return;
+      }
       const collision = this.pens.filter(body => [first, second].includes(body.collider(0).handle));
       if (collision.length !== 2) return;
       if (this.elapsed - this.lastHit < .09) return;
@@ -465,20 +516,33 @@ export class Match {
     this.pens.forEach((body, index) => {
       const {x, y, z} = body.translation();
       if (this.fallen[index]) return;
-      const outside = Math.abs(x) > WIDTH / 2 || Math.abs(z) > DEPTH / 2;
+      const spin = body.angvel();
+      const angularSpeed = Math.hypot(spin.x, spin.y, spin.z);
+      if (angularSpeed > MAX_ANGULAR_SPEED) {
+        const factor = MAX_ANGULAR_SPEED / angularSpeed;
+        body.setAngvel({x: spin.x * factor, y: spin.y * factor, z: spin.z * factor}, false);
+      }
+      const outside = Math.abs(x) > this.arena.width / 2 || Math.abs(z) > this.arena.depth / 2;
       if (this.offDesk[index]) {
         const velocity = body.linvel();
-        const spin = body.angvel();
         const slow = Math.hypot(velocity.x, velocity.y, velocity.z) < .15 && Math.hypot(spin.x, spin.y, spin.z) < .22;
         const resting = body.isSleeping() || (this.elapsed >= MAX_SHOT_SECONDS && slow);
         const hull = body.collider(1);
-        if (y > -.16 && resting && this.desk.contactCollider(hull, .035)) {
+        if (y < FLOOR_Y + .45 && this.floor.contactCollider(hull, .01)) {
+          this.fallen[index] = true;
+          sounds.push({kind: 'fall', x, strength: 1});
+        } else if (y > -.16 && resting && this.desk.contactCollider(hull, .035)) {
           this.restoreTabletop(body, index);
         } else if (body.isSleeping() || (slow && this.nearbyContact[index]?.contactCollider(hull, .015))) {
           this.fallen[index] = true;
         } else if (y < FLOOR_Y - .8) {
           this.fallen[index] = true;
           sounds.push({kind: 'fall', x, strength: 1});
+        } else if (this.elapsed >= MAX_SHOT_SECONDS &&
+            (this.desk.contactCollider(hull, .015) || this.nearbyContact[index]?.contactCollider(hull, .015))) {
+          // Settle prolonged contact without cutting off a pen that is still falling.
+          body.setLinearDamping(2.4);
+          body.setAngularDamping(3.2);
         }
         return;
       }
@@ -488,15 +552,23 @@ export class Match {
       }
       const velocity = body.linvel();
       const speed = Math.hypot(velocity.x, velocity.z);
-      if (!speed) return;
-      const deceleration = .55 + 2.2 * profiles[this.types[index]].friction;
-      const retain = Math.max(0, 1 - deceleration * DT / speed);
-      body.setLinvel({x: velocity.x * retain, y: 0, z: velocity.z * retain}, false);
+      if (body.isSleeping()) return;
+      const spec = profiles[this.types[index]];
+      // The planar bodies have no solver contact with the tabletop. Approximate the
+      // contact resistance here, with the same pen-dependent grip on every surface.
+      const grip = (.55 + 2.2 * spec.friction) * this.surfaceGrip;
+      const late = this.elapsed > MAX_SHOT_SECONDS ? 1.6 : 1;
+      if (speed) {
+        const retain = Math.max(0, 1 - late * grip * DT / speed);
+        body.setLinvel({x: velocity.x * retain, y: 0, z: velocity.z * retain}, false);
+      }
+      const yaw = body.angvel().y;
+      if (yaw) body.setAngvel({x: 0, y: Math.sign(yaw) *
+        Math.max(0, Math.abs(yaw) - late * grip * 1.4 * DT / spec.length), z: 0}, false);
     });
     const still = this.pens.every((body, index) => this.fallen[index] || (!this.offDesk[index] && isSettled(body)));
     this.quiet = still ? this.quiet + DT : 0;
-    const falling = this.offDesk.some((off, index) => off && !this.fallen[index]);
-    if (this.quiet < QUIET_SECONDS && (this.elapsed < MAX_SHOT_SECONDS || falling)) return sounds;
+    if (this.quiet < QUIET_SECONDS) return sounds;
     this.stopPens();
 
     const survivors = this.fallen.reduce((count, fallen) => count + Number(!fallen), 0);
@@ -516,11 +588,12 @@ export class Match {
     return sounds;
   }
 
-  next(pens = []) {
+  next(pens = [], config = this.config) {
     if (this.phase === 'round') this.round++;
     else if (this.phase === 'won') {
       this.score = this.types.map(() => 0);
       this.round = 1;
+      this.config = Object.freeze(matchConfig(config));
     } else return false;
     this.types = this.types.map((type, index) => validPen(pens[index] ?? type));
     this.reset();
@@ -530,6 +603,7 @@ export class Match {
   state() {
     return {
       types: this.types.slice(),
+      config: this.config,
       pens: this.pens.map((body, index) => {
         const {x, y, z} = body.translation();
         const visibleY = this.phase === 'drop' || this.offDesk[index] ? y : y - TABLE_HEIGHT + penHulls[this.types[index]].height;
