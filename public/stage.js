@@ -5,6 +5,7 @@ import {createCameraRig, phonePortraitQuery} from './cameras.js';
 import {renderOnDemand} from './render-on-demand.js';
 import {normalizePen} from './pen-model.js';
 import {deskParts, nearbyDesks, playingDesk} from './classroom-desks.js';
+import {aimGuideEnd} from './aim-guide.js';
 import {DESK_WIDTH, DESK_DEPTH, FLOOR_Y, MIN_PULL, MAX_PULL} from './arena-config.js';
 
 const loader = new GLTFLoader();
@@ -398,50 +399,50 @@ function createAimGuide(scene) {
   guide.visible = false;
   scene.add(guide);
 
+  const spacing = .23;
+  const dashLength = .13;
   const ink = new THREE.MeshBasicMaterial({
-    transparent: true, opacity: .55, depthTest: false, depthWrite: false, toneMapped: false,
+    color: 0xfffcf3, transparent: true, opacity: .89, depthWrite: false, toneMapped: false,
   });
-  const marks = new THREE.Shape();
-  marks.moveTo(-.23, .095);
-  marks.lineTo(-.19, .111);
-  marks.lineTo(0, 0);
-  marks.lineTo(-.19, -.111);
-  marks.lineTo(-.23, -.095);
-  marks.lineTo(-.064, 0);
-  marks.closePath();
+  const dashes = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, .027), ink,
+    Math.ceil(Math.hypot(DESK_WIDTH, DESK_DEPTH) / spacing));
+  dashes.rotation.x = -Math.PI / 2;
+  dashes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  dashes.frustumCulled = false;
+  guide.add(dashes);
 
-  const geometry = new THREE.ShapeGeometry(marks);
-  const chevrons = [new THREE.Mesh(geometry, ink), new THREE.Mesh(geometry, ink)];
-  for (const mark of chevrons) {
-    mark.rotation.x = -Math.PI / 2;
-    mark.renderOrder = 10;
-    guide.add(mark);
-  }
+  const contactMark = new THREE.Mesh(new THREE.RingGeometry(.060, .083, 24), ink);
+  contactMark.rotation.x = -Math.PI / 2;
+  guide.add(contactMark);
+  const transform = new THREE.Matrix4();
 
   return {
-    update(origin, dx, dz, player) {
+    update(state, dx, dz, player) {
       const pull = Math.hypot(dx, dz);
-      if (pull < MIN_PULL) {
+      if (!state?.pens[player] || pull < MIN_PULL) {
         guide.visible = false;
         return;
       }
-
       const x = dx / pull;
       const z = dz / pull;
-      const edgeX = x === 0 ? Infinity : (Math.sign(x) * DESK_WIDTH / 2 - origin.x) / x;
-      const edgeZ = z === 0 ? Infinity : (Math.sign(z) * DESK_DEPTH / 2 - origin.z) / z;
-      const end = Math.min(edgeX, edgeZ, 1.15) - .08;
-      guide.visible = end > .10;
+      const {distance, contact} = aimGuideEnd(state, player, x, z);
+      const origin = state.pens[player].p;
+      guide.visible = distance > .16;
       if (!guide.visible) return;
 
-      guide.position.copy(origin);
+      guide.position.set(origin.x, .021, origin.z);
       guide.rotation.y = -Math.atan2(z, x);
-      ink.color.setHex(teams[player]);
-      ink.opacity = .48 + .22 * Math.min(1, pull / MAX_PULL);
-      chevrons[0].position.x = end;
-      chevrons[0].scale.setScalar(Math.min(1, end / .48));
-      chevrons[1].position.x = end - .26;
-      chevrons[1].visible = end > .72;
+      const limit = contact ? distance - .085 : distance;
+      let count = 0;
+      for (let start = .16; start < limit; start += spacing) {
+        const length = Math.min(dashLength, limit - start);
+        transform.makeScale(length, 1, 1).setPosition(start + length / 2, 0, 0);
+        dashes.setMatrixAt(count++, transform);
+      }
+      dashes.count = count;
+      dashes.instanceMatrix.needsUpdate = true;
+      contactMark.visible = contact;
+      contactMark.position.x = distance;
     },
     clear() { guide.visible = false; },
   };
@@ -494,7 +495,7 @@ export function createArena(host, input) {
       const progress = THREE.MathUtils.clamp((now - remoteAim.startedAt) / 40, 0, 1);
       remoteAim.x = THREE.MathUtils.lerp(remoteAim.fromX, remoteAim.dx, progress);
       remoteAim.z = THREE.MathUtils.lerp(remoteAim.fromZ, remoteAim.dz, progress);
-      guide.update(remoteAim.origin, remoteAim.x, remoteAim.z, remoteAim.player);
+      guide.update(state, remoteAim.x, remoteAim.z, remoteAim.player);
       remoteAim.power(Math.hypot(remoteAim.x, remoteAim.z) / MAX_PULL);
       aiming = progress < 1;
       if (!aiming) remoteAim.startedAt = undefined;
@@ -577,15 +578,15 @@ export function createArena(host, input) {
       ray.setFromCamera(coords, camera);
       return ray.ray.intersectPlane(plane, new THREE.Vector3());
     },
-    aim(...args) {
+    aim(dx, dz, player) {
       cameraRig.hold(true);
-      guide.update(...args);
+      guide.update(state, dx, dz, player);
       stage.requestRender();
     },
-    rivalAim(origin, dx, dz, player, power) {
+    rivalAim(dx, dz, player, power) {
       remoteAim ??= {x: 0, z: 0};
       Object.assign(remoteAim, {
-        origin, player, power, dx, dz, fromX: remoteAim.x, fromZ: remoteAim.z, startedAt: performance.now(),
+        player, power, dx, dz, fromX: remoteAim.x, fromZ: remoteAim.z, startedAt: performance.now(),
       });
       stage.requestRender();
     },

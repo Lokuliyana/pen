@@ -134,17 +134,16 @@
       <div id="arena"></div>
       <div class="arena-shade" aria-hidden="true"></div>
       <div class="match-hud">
-        <div class="competitor p1" id="left"><span class="team">P1</span><div><strong></strong><span class="loadout"></span></div><b>0</b></div>
+        <div class="competitor p1" id="left"><span class="team">P1</span><div><span class="player-name-line"><strong></strong><span id="turn-clock" role="timer" hidden></span></span><span class="loadout"></span></div><b>0</b></div>
         <div class="round-label"><span id="round">ROUND 01</span><small id="goal"></small><small id="view-mode" hidden>SPECTATING</small></div>
-        <div class="competitor p2" id="right"><span class="team">P2</span><div><strong></strong><span class="loadout"></span></div><b>0</b></div>
-        <div class="competitor p3" id="third" hidden><span class="team">P3</span><div><strong></strong><span class="loadout"></span></div><b>0</b></div>
-        <div class="competitor p4" id="fourth" hidden><span class="team">P4</span><div><strong></strong><span class="loadout"></span></div><b>0</b></div>
+        <div class="competitor p2" id="right"><span class="team">P2</span><div><span class="player-name-line"><strong></strong></span><span class="loadout"></span></div><b>0</b></div>
+        <div class="competitor p3" id="third" hidden><span class="team">P3</span><div><span class="player-name-line"><strong></strong></span><span class="loadout"></span></div><b>0</b></div>
+        <div class="competitor p4" id="fourth" hidden><span class="team">P4</span><div><span class="player-name-line"><strong></strong></span><span class="loadout"></span></div><b>0</b></div>
       </div>
       <div class="arena-controls">
         <div class="turn-panel">
-          <div class="turn-heading"><p id="status" aria-live="polite"></p><span id="turn-clock" role="timer" hidden></span></div>
-          <p id="shot-hint">Drag back from your pen and release.</p>
-          <button class="utility" id="move-pen" type="button" aria-pressed="false" hidden>Move pen</button>
+          <p id="status" aria-live="polite"></p>
+          <p class="turn-hint"><span id="place-hand" aria-hidden="true" hidden>✋︎</span> <span id="shot-hint">Drag back from your pen and release.</span></p>
         </div>
         <div class="power"><label for="power">Flick power <output id="power-text">0%</output></label><progress id="power" max="1" value="0"></progress></div>
         <div class="match-actions">

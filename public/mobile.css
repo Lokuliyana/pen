@@ -243,7 +243,7 @@ input:not([type=radio]) { min-height: 48px; font-size: 16px; border-radius: 5px;
   border-left: 2px solid var(--line);
   background: transparent;
 }
-#shot-hint { line-height: 1.26; margin-top: 2px; }
+.turn-hint { line-height: 1.26; margin-top: 2px; }
 .power { min-width: 0; padding: 0; background: transparent; border: 0; }
 .power label { font-size: 10px; gap: 4px; }
 .power output { font-size: 13px; }

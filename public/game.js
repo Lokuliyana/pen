@@ -27,6 +27,7 @@ const types = Object.keys(roster);
 const names = ['', '', '', ''];
 const chosen = ['classic', 'slim', 'grip', 'heavy'];
 const teamInk = ['var(--blue)', 'var(--red)', '#35674d', '#78528b'];
+const playerTiles = ['left', 'right', 'third', 'fourth'].map(get);
 const gameModes = {solo: 'Solo versus CPU', local: 'Local versus', create: 'Host private room', join: 'Join private room'};
 let currentScreen = 'title';
 let mode = 'solo';
@@ -391,6 +392,7 @@ function clearAim() {
   if (sharedAim && socket.connected) socket.emit('aim', null);
   sentAimAt = -Infinity;
   sharedAim = false;
+  updateArenaPointer();
 }
 
 function canAim() {
@@ -398,6 +400,13 @@ function canAim() {
     (!session.code || (socket.connected && !reconnecting)) &&
     (turnDeadline === undefined || performance.now() < turnDeadline) &&
     !controls.open && !cameraPicker.open && (session.local || state.turn === session.player);
+}
+
+function updateArenaPointer() {
+  const arenaControl = get('arena').dataset;
+  const control = drag?.placing ? 'drag' :
+    canAim() ? (placementMode ? 'place' : 'aim') : '';
+  if (arenaControl.control !== control) arenaControl.control = control;
 }
 
 function playersConnected() {
@@ -444,6 +453,7 @@ function startDrag(event) {
   clearAim();
   drag = {point, offset, pointer: event.pointerId, placing: placementMode,
     origin: pose.p};
+  updateArenaPointer();
   arena.holdAim();
   if (!drag.placing) shareAim(0, 0);
   arena.canvas.setPointerCapture(event.pointerId);
@@ -462,7 +472,7 @@ function moveDrag(event) {
     return;
   }
   setPower(Math.hypot(dx, dz) / MAX_PULL);
-  arena.aim(drag.point, dx, dz, state.turn);
+  arena.aim(dx, dz, state.turn);
   shareAim(dx, dz);
 }
 
@@ -510,8 +520,12 @@ function finishDrag(event) {
   const point = arena.point(event);
   if (drag.placing && point) {
     const position = {x: drag.origin.x + point.x - drag.point.x, z: drag.origin.z + point.z - drag.point.z};
+    const tap = Math.hypot(point.x - drag.point.x, point.z - drag.point.z) < .075;
     clearAim();
-    if (canAim() && state.canPlace) placePen(position);
+    if (tap) {
+      placementMode = false;
+      refreshHud(state);
+    } else if (canAim() && state.canPlace) placePen(position);
     return;
   }
   if (point) shoot(drag.point.x - point.x, drag.point.z - point.z, drag.offset);
@@ -521,15 +535,20 @@ function finishDrag(event) {
 function placePen(position) {
   placementMode = false;
   if (browserMatch) {
-    if (!browserMatch.placePen(position)) notify('Set the whole pen on a clear spot on the desk.');
+    if (!browserMatch.placePen(position)) {
+      placementMode = state.canPlace;
+      notify('Set the whole pen on a clear spot on the desk.');
+    }
     refreshHud(state);
     return;
   }
   const match = session;
   placementPending = true;
-  requestGame('place-pen', {...position, action: state.action}, 2500, (error, accepted) => {
+  const action = state.action;
+  requestGame('place-pen', {...position, action}, 2500, (error, accepted) => {
     if (session !== match) return;
     placementPending = false;
+    if ((error || !accepted) && state.action === action) placementMode = state.canPlace;
     refreshHud(state);
     if (error || !accepted) notify('Set the whole pen on a clear spot on the desk before the timer ends.');
   });
@@ -677,14 +696,14 @@ function showResult(next, previous) {
 }
 
 function refreshHud(next) {
+  updateArenaPointer();
   const markup = JSON.stringify([next.phase, next.turn, next.round, next.score, next.target, next.names,
     next.types, next.ready, next.connected, next.away, next.fallen, Boolean(rivalAim),
     next.canPlace, placementMode, placementPending, reconnecting]);
   if (markup === readyMarkup) return;
   readyMarkup = markup;
   get('game').dataset.players = next.types.length;
-  for (const [index, id] of ['left', 'right', 'third', 'fourth'].entries()) {
-    const tile = get(id);
+  for (const [index, tile] of playerTiles.entries()) {
     tile.hidden = index >= next.types.length;
     if (tile.hidden) continue;
     tile.dataset.active = String(next.phase === 'aim' && next.ready && next.turn === index);
@@ -697,12 +716,7 @@ function refreshHud(next) {
   get('round').textContent = 'ROUND ' + String(next.round).padStart(2, '0');
   get('goal').textContent = 'FIRST TO ' + next.target;
   const status = get('status');
-  const movePen = get('move-pen');
-  movePen.hidden = !(next.phase === 'aim' && next.canPlace && !session.spectator &&
-    (session.local || session.player === next.turn));
-  movePen.disabled = placementPending || reconnecting;
-  movePen.setAttribute('aria-pressed', String(placementMode));
-  movePen.textContent = placementMode ? 'Cancel move' : 'Move pen';
+  get('place-hand').hidden = !placementMode || reconnecting;
   status.style.setProperty('--turn-color', teamInk[next.turn]);
   let label = 'Pens in motion';
   let hint = 'Watch the desk edge.';
@@ -723,7 +737,7 @@ function refreshHud(next) {
     hint = rivalAim ? 'Watch your rival line up the shot.' : yourTurn ?
       (rivalAway ? 'Your rival switched away from the game.' : 'Drag back and release. Use the ends for spin.') :
       'Wait for your rival to flick.';
-    if (next.canPlace && yourTurn) hint = placementMode ? 'Drag your pen to a clear spot, then release.' : 'Time ran out. Move your pen once or flick from here.';
+    if (placementMode) hint = 'Drag to place, or tap the pen to aim.';
   } else if (next.phase === 'round' || next.phase === 'won') {
     label = next.phase === 'won' ? 'Match complete' : 'Round complete';
     hint = next.phase === 'won' ? 'Check the final score.' : 'Next round starts shortly.';
@@ -738,11 +752,17 @@ function receiveState(next) {
   state = next;
   if (next.phase === 'aim' && Number.isFinite(next.turnRemainingMs)) {
     turnDeadline = performance.now() + next.turnRemainingMs;
-    get('turn-clock').hidden = false;
+    const clock = get('turn-clock');
+    const nameLine = playerTiles[next.turn].querySelector('.player-name-line');
+    if (clock.parentElement !== nameLine) nameLine.append(clock);
+    clock.hidden = false;
     updateTurnClock();
     turnClock ??= setInterval(updateTurnClock, 200);
   } else if (turnClock !== undefined) clearTurnClock();
-  if (!next.canPlace || previous?.turn !== next.turn) placementMode = false;
+  if (next.phase !== 'aim' || !next.canPlace) placementMode = false;
+  else if (!previous?.canPlace || previous.turn !== next.turn) {
+    placementMode = !session.spectator && (session.local || session.player === next.turn);
+  }
   if (next.phase !== 'aim' || previous?.turn !== next.turn || reconnecting || next.away?.[next.turn]) {
     clearRivalAim();
   }
@@ -807,8 +827,7 @@ socket.on('aim', aim => {
       state.turn === session.player || reconnecting || onlineFlick) return;
   if (aim) {
     rivalAim = true;
-    const origin = state.pens[state.turn].p;
-    arena.rivalAim(origin, aim.dx, aim.dz, state.turn, setPower);
+    arena.rivalAim(aim.dx, aim.dz, state.turn, setPower);
   } else clearRivalAim();
   refreshHud(state);
 });
@@ -982,12 +1001,6 @@ get('sound').onclick = async () => {
   }
 };
 get('exit').onclick = get('result-exit').onclick = () => leaveMatch();
-get('move-pen').onclick = () => {
-  if (!canAim() || !state.canPlace) return;
-  clearAim();
-  placementMode = !placementMode;
-  refreshHud(state);
-};
 get('next').onclick = () => {
   if (!session || session.spectator || rematchPending || state?.phase !== 'won' || !playersConnected()) return;
   rematchPending = true;
@@ -1057,11 +1070,15 @@ document.addEventListener('keydown', event => {
     leaveMatch();
     return;
   }
-  if (!canAim() || placementMode || drag || event.target.closest('input, dialog') ||
+  if (!canAim() || drag || event.target.closest('input, dialog') ||
       (event.target.closest('button') && event.code === 'Space') ||
       !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(event.code)) return;
 
   event.preventDefault();
+  if (placementMode) {
+    placementMode = false;
+    refreshHud(state);
+  }
   const pen = state.pens[state.turn].p;
   const rival = state.pens.reduce((nearest, pose, index) => {
     if (index === state.turn || state.fallen?.[index]) return nearest;
@@ -1080,7 +1097,7 @@ document.addEventListener('keydown', event => {
     return;
   }
   setPower(keyboardAim.power);
-  arena.aim(pen, dx, dz, state.turn);
+  arena.aim(dx, dz, state.turn);
   shareAim(dx, dz);
 });
 
