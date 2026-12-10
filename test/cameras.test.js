@@ -23,7 +23,7 @@ const match = {
   pens: [{p: {x: -1.45, y: .075, z: 0}}, {p: {x: 1.45, y: .075, z: 0}}],
 };
 
-test('Player POV switches behind the active pen and holds still through a pull', t => {
+test('same-device Player POV switches behind the active pen and holds still through a pull', t => {
   const {camera, rig} = setup(t);
   rig.select('pov');
   rig.track(match);
@@ -47,6 +47,45 @@ test('Player POV switches behind the active pen and holds still through a pull',
   rig.track(match);
   rig.frame(64);
   assert.ok(camera.position.x < -1.45, 'returns to Player POV behind Player 1');
+});
+
+test('each player keeps their own POV when the other player takes a turn', t => {
+  const {camera, rig} = setup(t, true);
+  camera.aspect = .48;
+  for (const seat of [0, 1]) {
+    rig.reset();
+    rig.track(match, seat);
+    rig.frame(0);
+    const before = camera.position.clone();
+    rig.track({...match, turn: 1}, seat);
+    rig.frame(16);
+    assert.ok(camera.position.distanceTo(before) < .00001);
+    assert.ok(seat === 0 ? before.x < -1.45 : before.x > 1.45);
+  }
+});
+
+test('Follow turn sweeps behind the active pen with both pens visible in portrait', t => {
+  const {camera} = setup(t, true);
+  t.mock.method(globalThis, 'matchMedia', query => ({matches: query === phonePortraitQuery}));
+  camera.aspect = .46;
+  const smooth = createCameraRig(camera, {visible: false});
+  const pens = [{p: {x: -2.85, y: .08, z: 1.7}}, {p: {x: 2.85, y: .08, z: -1.7}}];
+  smooth.select('follow');
+  smooth.track({...match, pens}, 0);
+  smooth.frame(0);
+  const first = camera.position.clone();
+  smooth.track({...match, pens, turn: 1}, 0);
+  smooth.frame(16);
+  assert.ok(camera.position.distanceTo(first) > .1);
+  assert.ok(camera.position.x < pens[1].p.x);
+  for (let now = 32; now <= 720; now += 16) {
+    smooth.frame(now);
+    for (const {p} of pens) {
+      const ndc = new Vector3().copy(p).project(camera);
+      assert.ok(Math.abs(ndc.x) < 1 && Math.abs(ndc.y) < 1, `Both pens fit at ${now}ms`);
+    }
+  }
+  assert.ok(camera.position.x > pens[1].p.x);
 });
 
 test('phone views keep both pens visible and Wide opens up the classroom', t => {

@@ -115,10 +115,8 @@ function restoreRoom(record, etag, previous) {
     if (record.flick) game.shot(record.flick.turn, record.flick);
     const age = Date.now() - record.playAt;
     const animateDrop = previous && game.phase === 'drop' && age < REFRESH_INTERVAL + 1200;
-    // Viewers who already had the room see the accepted action from its start.
-    // A fresh instance catches up to the saved match time when it opens a room.
-    const animateFlick = previous && record.flick;
-    const steps = animateFlick || animateDrop ? 0 : Math.min(Math.floor(Math.max(0, age) / (DT * 1000)), 1200);
+    // Live drops play from the release; a saved flick resumes at its original match time.
+    const steps = animateDrop ? 0 : Math.min(Math.floor(Math.max(0, age) / (DT * 1000)), 1200);
     for (let step = 0; step < steps && ['drop', 'moving'].includes(game.phase); step++) game.tick();
   }
   const room = {
@@ -351,13 +349,14 @@ async function submitShot(socket, data) {
       const {dx, dz, offset} = data;
       const scale = Math.max(1, Math.hypot(dx, dz) / MAX_PULL);
       const flick = {turn: player, dx: dx / scale, dz: dz / scale, offset};
+      const playAt = Date.now();
       if (!preview) {
         // Viewers can animate while storage commits; only the saved shot can change the match.
         preview = {...flick, code, action: record.action, id: randomBytes(8).toString('hex')};
         socket.to(code).emit('flick', preview);
       }
       const checkpoint = game.checkpoint();
-      const updated = await commit(room, {checkpoint, action: record.action + 1, playAt: Date.now(), flick, turnDue: undefined});
+      const updated = await commit(room, {checkpoint, action: record.action + 1, playAt, flick, turnDue: undefined});
       emitState(updated);
       return true;
     });

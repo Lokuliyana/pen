@@ -533,7 +533,7 @@ function setPower(value, dx = 0, dz = 0, grab) {
 function clearAim() {
   const pointer = drag?.pointer;
   if (drag?.placing && arena && state && session) {
-    arena.update(state);
+    updateArena(state, {keepCamera: true});
   }
   drag = undefined;
   if (pointer !== undefined && arena?.canvas.hasPointerCapture(pointer)) arena.canvas.releasePointerCapture(pointer);
@@ -644,12 +644,19 @@ function clearOnlineFlick() {
   onlineFlick = undefined;
 }
 
+function updateArena(next, options) {
+  arena.update(next, {
+    ...options,
+    perspectivePlayer: session.local || session.spectator ? undefined : session.player,
+  });
+}
+
 function shootOnline(shot) {
-  const flick = onlineFlick = {turn: state.turn};
+  const flick = onlineFlick = {action: state.action};
   requestGame('shot', {...shot, code: session.code, action: state.action}, 2500, (error, accepted) => {
-    if (onlineFlick !== flick || (!error && accepted) || state.phase === 'moving') return;
+    if (onlineFlick !== flick || (!error && accepted) || state.action !== flick.action) return;
     clearOnlineFlick();
-    arena.update(state);
+    updateArena(state, {settleMotion: true});
     refreshHud(state);
     notify(error ? 'The server did not respond. Try the flick again.' : 'The flick was not accepted. Try again.');
   });
@@ -659,9 +666,9 @@ function shootOnline(shot) {
 function showFlickPreview(flick, shot) {
   const initialState = state;
   void browserSimulation?.then(simulation => {
-    if (onlineFlick !== flick || state.turn !== flick.turn) return;
+    if (onlineFlick !== flick || state.action !== flick.action || state.phase !== 'aim') return;
     flick.stop = simulation?.previewFlick(initialState, shot, next => {
-      arena.update(next, {smoothMotion: false});
+      updateArena(next, {keepCamera: true, smoothMotion: false});
       refreshHud(next);
     });
   });
@@ -979,13 +986,18 @@ function receiveState(next) {
   if (next.phase !== 'aim' || previous?.turn !== next.turn || reconnecting || next.away?.[next.turn]) {
     clearRivalAim();
   }
-  if (onlineFlick && (next.turn !== onlineFlick.turn || next.phase !== 'aim' || reconnecting)) {
+  const keepsPreview = onlineFlick && !reconnecting && (
+    (next.action === onlineFlick.action && next.phase === 'aim') ||
+    (next.action === onlineFlick.action + 1 && next.phase === 'moving')
+  );
+  const settleMotion = Boolean(onlineFlick?.stop && !keepsPreview && next.round === previous?.round);
+  if (onlineFlick && !keepsPreview) {
     clearOnlineFlick();
   }
   if (!onlineFlick?.stop) {
-    arena.update(next, {smoothMotion: !browserMatch});
+    updateArena(next, {smoothMotion: !browserMatch, settleMotion});
+    refreshHud(next);
   }
-  refreshHud(next);
   get('lobby').hidden = next.ready || Boolean(session.spectator);
   if (!next.ready && !session.spectator) {
     showLobbyCode(session.code);
@@ -1049,14 +1061,14 @@ socket.on('flick', shot => {
   if (!session?.code || !state?.ready || state.phase !== 'aim' ||
       shot.code !== session.code || shot.action !== state.action ||
       state.turn !== shot.turn || session.player === shot.turn || onlineFlick) return;
-  const flick = onlineFlick = {turn: shot.turn, id: shot.id};
+  const flick = onlineFlick = {action: shot.action, id: shot.id};
   clearRivalAim();
   showFlickPreview(flick, shot);
 });
 socket.on('flick-cancel', id => {
   if (!onlineFlick || onlineFlick.id !== id || state?.phase !== 'aim') return;
   clearOnlineFlick();
-  arena.update(state);
+  updateArena(state, {settleMotion: true});
   refreshHud(state);
 });
 socket.on('pen-sounds', cues => { if (session?.code) playPenSounds(cues); });

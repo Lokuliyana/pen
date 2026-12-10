@@ -591,8 +591,8 @@ export function createArena(host, input, {onCameraSettled, onResize} = {}) {
   return {
     canvas,
     get cameraMoving() { return cameraRig.moving || settlingDrop; },
-    update(next, {keepCamera = false, smoothMotion = true} = {}) {
-      if (!keepCamera) cameraRig.track(next);
+    update(next, {keepCamera = false, smoothMotion = true, perspectivePlayer, settleMotion = false} = {}) {
+      if (!keepCamera) cameraRig.track(next, perspectivePlayer);
       const config = matchConfig(next.config);
       if (configure(config.arena, config.surface)) {
         const {width, depth} = arenas[config.arena];
@@ -601,7 +601,7 @@ export function createArena(host, input, {onCameraSettled, onResize} = {}) {
         light.shadow.camera.updateProjectionMatrix();
         stage.updateShadows();
       }
-      if (state?.phase === 'drop' && next.phase === 'aim' && state.round === next.round && state.ready) settlingDrop = true;
+      if (settleMotion || (state?.phase === 'drop' && next.phase === 'aim' && state.round === next.round && state.ready)) settlingDrop = true;
       else if (!state || state.round !== next.round || state.ready !== next.ready || state.phase !== next.phase) {
         rerenderPositions = true;
         settlingDrop = false;

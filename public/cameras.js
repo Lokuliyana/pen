@@ -18,7 +18,8 @@ export function createCameraRig(camera, portraitWall) {
   const orbit = new Spherical();
   let view = DEFAULT_CAMERA_VIEW;
   let arena = arenas.classic;
-  let active = 0;
+  let turn = 0;
+  let player;
   let settledPens = [];
   let previousFrame;
   let held = false;
@@ -30,7 +31,7 @@ export function createCameraRig(camera, portraitWall) {
       Math.abs(corner.dot(up))) / (tangent * inset);
   }
 
-  function framePov(aspect, fov) {
+  function framePov(aspect, fov, active) {
     const own = settledPens[active];
     rivals.set(0, 0, 0);
     let count = 0;
@@ -40,8 +41,8 @@ export function createCameraRig(camera, portraitWall) {
       count++;
     }
     if (count) rivals.divideScalar(count);
-    const dx = own ? rivals.x - own.x : 0;
-    const dz = own ? rivals.z - own.z : 0;
+    const dx = own && count ? rivals.x - own.x : 0;
+    const dz = own && count ? rivals.z - own.z : 0;
     const gap = Math.hypot(dx, dz);
     const scale = Math.max(1, .85 / aspect, Math.min(1.3, gap / 3.4));
     const side = active % 2 ? 1 : -1;
@@ -92,7 +93,8 @@ export function createCameraRig(camera, portraitWall) {
     const aspect = camera.aspect;
     const narrow = phonePortrait.matches || aspect < .92;
     const sideways = aspect < arena.width / arena.depth && aspect < 1;
-    portraitWall.visible = phonePortrait.matches && view !== 'pov';
+    const pov = view === 'pov' || view === 'follow';
+    portraitWall.visible = phonePortrait.matches && !pov;
     let fov = narrow ? 49 : 39;
     focus.set(0, .15, 0);
     if (view === 'top') {
@@ -103,11 +105,12 @@ export function createCameraRig(camera, portraitWall) {
       fov = narrow ? 55 : 46;
     } else if (view === 'close') {
       offset.set(sideways ? .85 : .15, .85, sideways ? .30 : .8);
-    } else if (view !== 'pov') {
+    } else if (!pov) {
       offset.set(sideways ? .90 : .04, 1, sideways ? .42 : .90);
     }
-    if (view === 'pov') {
-      fov = framePov(aspect, narrow ? 49 : 44);
+    if (pov) {
+      const seat = view === 'follow' ? turn : player ?? turn;
+      fov = framePov(aspect, narrow ? 49 : 44, settledPens[seat] ? seat : turn);
     } else {
       offset.normalize();
       right.set(offset.z, 0, -offset.x).normalize();
@@ -125,25 +128,38 @@ export function createCameraRig(camera, portraitWall) {
     const mix = previousFrame === undefined || reduceMotion.matches
       ? 1 : 1 - Math.exp(-Math.min(now - previousFrame, 100) / 72);
     previousFrame = now;
-    const turn = MathUtils.euclideanModulo(goalOrbit.theta - orbit.theta + Math.PI, 2 * Math.PI) - Math.PI;
-    orbit.theta += turn * mix;
+    const sweep = MathUtils.euclideanModulo(goalOrbit.theta - orbit.theta + Math.PI, 2 * Math.PI) - Math.PI;
+    orbit.theta += sweep * mix;
     orbit.phi = MathUtils.lerp(orbit.phi, goalOrbit.phi, mix);
     orbit.radius = MathUtils.lerp(orbit.radius, goalOrbit.radius, mix);
     shownFocus.lerp(focus, mix);
 
-    const nextFov = MathUtils.lerp(camera.fov, fov, mix);
-    if (Math.abs(camera.fov - fov) > .001) {
-      camera.fov = nextFov;
-      camera.updateProjectionMatrix();
-    }
     camera.position.setFromSpherical(orbit).add(shownFocus);
-    if (view === 'pov') {
+    if (pov) {
       camera.position.x = MathUtils.clamp(camera.position.x, -11.25, 11.25);
       camera.position.z = Math.max(-6.55, camera.position.z);
     }
     camera.lookAt(shownFocus);
     camera.updateMatrixWorld();
-    moving = Math.abs(turn * (1 - mix)) > .001 || Math.abs(goalOrbit.phi - orbit.phi) > .001 ||
+    let nextFov = MathUtils.lerp(camera.fov, fov, mix);
+    if (pov) {
+      // When the camera swings sideways, both pens must fit across the narrower portrait frame.
+      let tangent = Math.tan(MathUtils.degToRad(nextFov / 2));
+      for (const pen of settledPens) {
+        if (!pen) continue;
+        for (const x of [pen.x - .76, pen.x + .76]) for (const z of [pen.z - .76, pen.z + .76]) {
+          corner.set(x, .13, z).applyMatrix4(camera.matrixWorldInverse);
+          tangent = Math.max(tangent, Math.max(Math.abs(corner.x) / aspect, Math.abs(corner.y)) /
+            (Math.max(.25, -corner.z) * .92));
+        }
+      }
+      nextFov = Math.min(89, MathUtils.radToDeg(2 * Math.atan(tangent)));
+    }
+    if (Math.abs(camera.fov - nextFov) > .001) {
+      camera.fov = nextFov;
+      camera.updateProjectionMatrix();
+    }
+    moving = Math.abs(sweep * (1 - mix)) > .001 || Math.abs(goalOrbit.phi - orbit.phi) > .001 ||
       Math.abs(goalOrbit.radius - orbit.radius) > .005 || shownFocus.distanceToSquared(focus) > .000025 ||
       Math.abs(camera.fov - fov) > .01;
     return moving;
@@ -152,7 +168,7 @@ export function createCameraRig(camera, portraitWall) {
   return {
     frame,
     get moving() { return moving; },
-    track(state) {
+    track(state, perspectivePlayer) {
       const preset = arenas[state.config?.arena] ?? arenas.classic;
       if (preset !== arena) {
         settledPens = [];
@@ -162,12 +178,15 @@ export function createCameraRig(camera, portraitWall) {
       if (state.phase !== 'aim' || state.ready === false) return;
       const nextActive = state.turn ?? 0;
       const positions = state.pens.map(({p}, index) => state.fallen?.[index] ? undefined : p);
-      const changed = nextActive !== active || positions.length !== settledPens.length ||
+      const followsTurn = view === 'follow' || perspectivePlayer === undefined || !positions[perspectivePlayer];
+      const changed = perspectivePlayer !== player || (followsTurn && nextActive !== turn) ||
+        positions.length !== settledPens.length ||
         positions.some((p, i) => p?.x !== settledPens[i]?.x || p?.z !== settledPens[i]?.z);
+      turn = nextActive;
+      player = perspectivePlayer;
       if (!changed) return;
-      active = nextActive;
       settledPens = positions;
-      if (view === 'pov') moving = true;
+      if (view === 'pov' || view === 'follow') moving = true;
     },
     select(value) {
       if (view !== value) moving = true;
@@ -177,7 +196,8 @@ export function createCameraRig(camera, portraitWall) {
     reset() {
       view = DEFAULT_CAMERA_VIEW;
       arena = arenas.classic;
-      active = 0;
+      turn = 0;
+      player = undefined;
       settledPens = [];
       held = false;
       moving = false;
