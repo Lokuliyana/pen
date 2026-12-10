@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {profiles} from './profiles.js';
-import {DESK_WIDTH, MIN_PULL, MAX_PULL} from './arena-config.js';
+import {DESK_WIDTH, MIN_PULL, MAX_PULL, TURN_MS} from './arena-config.js';
 import {classroomSounds} from './sounds.js';
 import {GAME_SERVER_URL, GAME_SOCKET_OPTIONS} from './deployment.js';
 import {DEFAULT_CAMERA_VIEW} from './cameras.js';
@@ -563,9 +563,13 @@ function clearTurnClock() {
 
 function updateTurnClock() {
   const clock = get('turn-clock');
-  const seconds = Math.max(0, Math.ceil((turnDeadline - performance.now()) / 1000));
-  const label = seconds + 's';
-  if (clock.textContent !== label) clock.textContent = label;
+  const remaining = Math.max(0, Math.min(TURN_MS, turnDeadline - performance.now()));
+  const seconds = Math.ceil(remaining / 1000);
+  clock.style.setProperty('--time-left', remaining / TURN_MS);
+  if (clock.getAttribute('aria-valuenow') !== String(seconds)) {
+    clock.setAttribute('aria-valuenow', seconds);
+    clock.setAttribute('aria-valuetext', seconds + (seconds === 1 ? ' second remaining' : ' seconds remaining'));
+  }
   clock.dataset.urgent = String(seconds <= 5);
 }
 
@@ -755,8 +759,9 @@ function receiveState(next) {
     const clock = get('turn-clock');
     const nameLine = playerTiles[next.turn].querySelector('.player-name-line');
     if (clock.parentElement !== nameLine) nameLine.append(clock);
-    clock.hidden = false;
+    clock.setAttribute('aria-valuemax', TURN_MS / 1000);
     updateTurnClock();
+    clock.hidden = false;
     turnClock ??= setInterval(updateTurnClock, 200);
   } else if (turnClock !== undefined) clearTurnClock();
   if (next.phase !== 'aim' || !next.canPlace) placementMode = false;

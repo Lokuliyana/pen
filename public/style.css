@@ -183,8 +183,7 @@ input:not([type=radio]) {
 .competitor div { min-width: 0; flex: 1; }
 .competitor strong, .competitor .loadout { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .competitor strong { font-size: .9rem; }
-.player-name-line { display: flex; gap: 5px; align-items: baseline; }
-.competitor.p2 .player-name-line { justify-content: flex-end; }
+.player-name-line { display: grid; grid-template-rows: auto 3px; gap: 2px; margin-bottom: 2px; }
 .competitor .loadout, .round-label small { color: #4a5963; font: 10px var(--mono); }
 .team, .round-label span { color: var(--team,var(--blue)); font: 800 11px var(--mono); }
 .competitor b { color: var(--team); font: 900 2.15rem/1 var(--display); }
@@ -195,7 +194,6 @@ input:not([type=radio]) {
 .game[data-players="4"] .match-hud { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .game:is([data-players="3"], [data-players="4"]) .round-label { grid-column: 1 / -1; grid-row: 1; display: flex; justify-content: center; gap: 12px; }
 .game:is([data-players="3"], [data-players="4"]) .competitor.p2 { flex-direction: row; text-align: left; }
-.game:is([data-players="3"], [data-players="4"]) .competitor.p2 .player-name-line { justify-content: flex-start; }
 .arena-controls { z-index: 2; position: absolute; bottom: 17px; left: 18px; right: 18px; display: grid; grid-template-columns: 1fr minmax(145px,245px) 1fr; gap: 15px; align-items: end; pointer-events: none; }
 .turn-panel, .power { padding: 10px 12px; background: #fff8eaf5; border: 1px solid var(--line); }
 .turn-panel { justify-self: start; }
@@ -212,8 +210,12 @@ input:not([type=radio]) {
 .power progress::-webkit-progress-bar { background: #d8dcde; }
 .power progress::-webkit-progress-value { background: var(--meter-ink); }
 .power progress::-moz-progress-bar { background: var(--meter-ink); }
-#turn-clock { flex: none; color: var(--muted); font: 700 .72rem var(--mono); font-variant-numeric: tabular-nums; }
-#turn-clock[data-urgent=true] { color: var(--red); }
+#turn-clock { display: block; width: min(100%, 7rem); height: 3px; overflow: hidden; border-radius: 2px; background: #d6ccba; }
+#turn-clock::before { content: ''; display: block; height: 100%; background: var(--team); transform: scaleX(var(--time-left, 1)); transform-origin: left; transition: transform 200ms linear; }
+#turn-clock[data-urgent=true]::before { background: #a34b1e; }
+.game[data-players="2"] .p2 #turn-clock { justify-self: end; }
+.game[data-players="2"] .p2 #turn-clock::before { transform-origin: right; }
+@media (prefers-reduced-motion: reduce) { #turn-clock::before { transition: none; } }
 #arena[data-control=place] canvas { cursor: grab; }
 #arena[data-control=drag] canvas { cursor: grabbing; }
 #arena[data-control=aim] canvas { cursor: crosshair; }
