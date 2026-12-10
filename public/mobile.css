@@ -85,11 +85,12 @@ input:not([type=radio]) { min-height: 48px; font-size: 16px; border-radius: 5px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
+  padding-block: 8px var(--phone-bottom);
   max-width: 560px;
   background: linear-gradient(90deg, transparent 7px, #bd535548 7px 8px, transparent 8px 10px, #bd535548 10px 11px, transparent 11px),
     var(--paper-lines), linear-gradient(115deg, #fcf4e1, #f2e4ca);
 }
-.screen-heading { align-items: center; gap: 4px; margin: 0 0 10px; }
+.screen-heading { align-items: center; gap: 4px; margin: 0 0 8px; }
 .screen-heading .back { margin-left: -7px; padding: 0 7px; white-space: nowrap; }
 .screen-heading > div { text-align: right; min-width: 0; }
 .screen-heading h2 { font-size: clamp(2.2rem, 8vw, 3.5rem); }
@@ -99,11 +100,10 @@ input:not([type=radio]) { min-height: 48px; font-size: 16px; border-radius: 5px;
   letter-spacing: .05em;
   text-align: right;
 }
-.setup-hint { grid-row: 2; margin-bottom: 10px; }
 .garage-stage { display: contents; }
 .showcase {
-  grid-row: 3;
-  min-height: clamp(152px, 26svh, 245px);
+  grid-row: 2;
+  min-height: clamp(108px, 22dvh, 238px);
   border: 5px solid #fff6e2;
   border-radius: 2px;
   box-shadow: 0 0 0 1px #bc9f79, 2px 4px #86623936;
@@ -131,7 +131,7 @@ input:not([type=radio]) { min-height: 48px; font-size: 16px; border-radius: 5px;
   border-top: 1px solid #8c5c353d;
 }
 .roster {
-  grid-row: 4;
+  grid-row: 3;
   gap: 5px;
   margin: 9px 0 10px;
 }
@@ -153,7 +153,7 @@ input:not([type=radio]) { min-height: 48px; font-size: 16px; border-radius: 5px;
 .roster strong { font-size: clamp(.66rem, 2.8vw, .79rem); }
 .roster small { display: none; }
 .pen-details {
-  grid-row: 5;
+  grid-row: 4;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(112px, .95fr);
   align-items: center;
@@ -170,25 +170,16 @@ input:not([type=radio]) { min-height: 48px; font-size: 16px; border-radius: 5px;
 #pen-description { font-size: .75rem; }
 .stats { gap: 8px; }
 .stat { grid-template-columns: 7ch minmax(0, 1fr) 2ch; gap: 4px; font-size: 9px; }
-.garage-controls {
-  grid-row: 7;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 11px 12px;
-  margin-top: 13px;
-}
-.desk-setup, .room-settings { grid-row: 6; }
+.desk-setup, .room-settings { grid-row: 5; }
+.room-settings { margin: 7px 0 0; }
+.setup-footer { grid-row: 6; margin-top: 8px; }
+.garage-controls { flex: 1 1 110px; gap: 8px; }
 .player-config { width: 100%; }
-.match-length label span { min-width: clamp(38px, 11.3vw, 48px); min-height: 48px; border-radius: 5px; }
-.setup-actions {
-  grid-row: 8; position: sticky; bottom: 0; z-index: 4; display: grid; gap: 4px;
-  margin: 10px calc(-1 * var(--phone-right)) 0 calc(-1 * var(--phone-left));
-  padding: 8px var(--phone-right) var(--phone-bottom) var(--phone-left);
-  background: #fff8e9; box-shadow: 0 -3px 12px #684d2820;
-}
-.setup-actions .primary { width: 100%; }
-.setup-actions #watch { justify-self: center; }
-.setup-actions #setup-error { margin: 0 0 4px; }
+.match-length label span { min-width: clamp(34px, 10vw, 46px); min-height: 44px; }
+.player-config label, .match-length legend { margin-bottom: 4px; }
+.setup-actions .action { min-height: 44px; padding-inline: clamp(9px, 3vw, 17px); gap: 7px; font-size: .76rem; }
+.setup-actions #watch { padding-inline: 7px; }
+.roster button:focus-visible { outline-offset: 1px; }
 
 .game {
   display: grid;
@@ -304,11 +295,50 @@ dialog {
 }
 
 @media (orientation: portrait) and (max-height: 650px) {
-  .showcase { min-height: clamp(120px, 23svh, 145px); }
-  .roster { margin-block: 5px 7px; }
-  .roster button { min-height: 50px; }
-  .pen-details { grid-template-columns: minmax(0, 1.13fr) minmax(106px, .87fr); padding-block: 8px; }
-  .garage-controls { margin-top: 9px; gap: 8px; }
+  .showcase { min-height: clamp(92px, 20dvh, 130px); }
+  .roster { margin-block: 6px; }
+  .roster button { min-height: 48px; padding-block: 4px; }
+  .roster .pen-thumbnail { width: min(100%, 54px); }
+  .pen-details { padding-block: 7px; }
+  .title-art { min-height: clamp(85px, 26dvh, 165px); margin-bottom: 12px; }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .garage { max-width: 960px; padding-block: 5px 8px; }
+  .garage .screen-heading { margin-bottom: 4px; }
+  .garage .screen-heading h2 { font-size: clamp(1.45rem, 6dvh, 2rem); }
+  .garage .screen-heading .eyebrow { margin-bottom: 2px; }
+  .garage-stage { display: grid; grid-row: 2; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .garage-stage .showcase { grid-row: auto; min-height: clamp(74px, 24dvh, 120px); }
+  .garage-stage .pen-details {
+    display: grid; grid-row: auto; grid-template-columns: minmax(0, 1fr) minmax(94px, 1fr);
+    padding: 5px 8px; gap: 6px; align-items: center;
+  }
+  .pen-details h3 { font-size: clamp(1.25rem, 5dvh, 1.75rem); margin-block: 2px; }
+  #pen-description { font-size: .7rem; line-height: 1.2; }
+  .stats { gap: 5px; }
+  .stat { grid-template-columns: 7ch minmax(0, 1fr) 3ch; gap: 3px; }
+  .garage .roster { margin-block: 5px; }
+  .garage .roster button { flex-direction: row; min-height: 44px; padding: 4px; }
+  .garage .roster .pen-thumbnail { width: clamp(28px, 6vw, 50px); }
+  .garage .desk-setup { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 5px 9px; margin-bottom: 0; }
+  .desk-showcase { grid-row: span 2; grid-template-columns: minmax(0, 1fr); }
+  .desk-preview { height: clamp(49px, 19dvh, 84px); padding-top: 0; }
+  #desk-shape { max-width: min(100%, 19dvh); }
+  .desk-details { padding: 4px 7px; gap: 2px; }
+  .desk-details h3 { font-size: 1.2rem; }
+  .desk-choices, .desk-choices p { margin-top: 0; }
+  .desk-choices legend { margin-bottom: 3px; }
+  .desk-choices p, .desk-details p:last-child, .room-settings { font-size: .72rem; }
+  .desk-tile strong { padding: 4px 3px; font-size: .69rem; }
+  .surface-roster, .arena-roster { gap: 4px; }
+  .garage .room-settings { margin-block: 3px; }
+  .garage .setup-footer { margin-top: 4px; }
+  .online-content { margin-block: 5px; padding: 10px 16px; }
+  .online-content h2 { font-size: 2.25rem; margin-block: 5px 8px; }
+  .online-content form { margin-top: 8px; }
+  .join-fields { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+  .online-content .action, .code-boxes span { min-height: 44px; }
 }
 
 @media (orientation: landscape) and (max-height: 500px) {

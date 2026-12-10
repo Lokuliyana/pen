@@ -95,7 +95,6 @@
         <button id="garage-back" class="utility back">← Main menu</button>
         <div><p class="eyebrow" id="mode-label"></p><h2 id="garage-heading">Choose your pen</h2></div>
       </div>
-      <p id="setup-hint" class="setup-hint"></p>
       <div class="garage-stage" id="garage-stage">
         <div class="showcase">
           <div id="preview" aria-label="Interactive 3D pen preview"></div>
@@ -128,32 +127,34 @@
         </fieldset>
       </section>
       <p id="room-settings" class="room-settings" role="status" hidden></p>
-      <div class="garage-controls">
-        <div class="player-config" id="player-config">
-          <label id="name-label" for="player-name">Player name</label>
-          <input id="player-name" maxlength="18" autocomplete="off" placeholder="Player 1">
-        </div>
-        <fieldset id="match-length" class="match-length">
-          <legend>First to</legend>
-          <div>
-            <label><input type="radio" name="target" value="3"><span>3</span></label>
-            <label><input type="radio" name="target" value="5" checked><span>5</span></label>
-            <label><input type="radio" name="target" value="7"><span>7</span></label>
-          </div>
-        </fieldset>
-        <fieldset id="player-count" class="match-length" hidden>
-          <legend>Players</legend>
-          <div>
-            <label><input type="radio" name="players" value="2" checked><span>2</span></label>
-            <label><input type="radio" name="players" value="3"><span>3</span></label>
-            <label><input type="radio" name="players" value="4"><span>4</span></label>
-          </div>
-        </fieldset>
-      </div>
-      <div class="setup-actions">
+      <div class="setup-footer">
         <p id="setup-error" class="notice" role="alert" hidden></p>
-        <button class="action primary" id="ready">Continue <span aria-hidden="true">↗</span></button>
-        <button class="utility" id="watch" hidden>Watch match</button>
+        <div class="garage-controls">
+          <div class="player-config" id="player-config">
+            <label id="name-label" for="player-name">Player name</label>
+            <input id="player-name" maxlength="18" autocomplete="off" placeholder="Player 1">
+          </div>
+          <fieldset id="match-length" class="match-length">
+            <legend>First to</legend>
+            <div>
+              <label><input type="radio" name="target" value="3"><span>3</span></label>
+              <label><input type="radio" name="target" value="5" checked><span>5</span></label>
+              <label><input type="radio" name="target" value="7"><span>7</span></label>
+            </div>
+          </fieldset>
+          <fieldset id="player-count" class="match-length" hidden>
+            <legend>Players</legend>
+            <div>
+              <label><input type="radio" name="players" value="2" checked><span>2</span></label>
+              <label><input type="radio" name="players" value="3"><span>3</span></label>
+              <label><input type="radio" name="players" value="4"><span>4</span></label>
+            </div>
+          </fieldset>
+        </div>
+        <div class="setup-actions">
+          <button class="action primary" id="ready">Choose pen <span aria-hidden="true">↗</span></button>
+          <button class="utility" id="watch" hidden>Watch match</button>
+        </div>
       </div>
     </section>
 

@@ -262,9 +262,6 @@ function openGarage(nextMode, nextSeat = 0, chooseDesk = nextMode !== 'join' && 
   show('garage');
   get('mode-label').textContent = gameModes[mode] + (local && !deskStep ? ' / Player ' + (seat + 1) : '');
   get('garage-heading').textContent = deskStep ? 'Choose the table' : 'Choose your pen';
-  get('setup-hint').textContent = deskStep
-    ? 'Use the selected table or change it before continuing.'
-    : local ? 'Player ' + (seat + 1) + ', pick a pen or keep the one selected.' : 'Pick a pen or keep the one selected.';
   const back = local && seat ? 'Player ' + seat : !deskStep && mode !== 'join' && (!rematch || session.player === 0)
     ? 'Table' : rematch ? 'Results' : mode === 'create' || mode === 'join' ? 'Online room' : 'Main menu';
   get('garage-back').textContent = '← ' + back;
@@ -299,10 +296,10 @@ function openGarage(nextMode, nextSeat = 0, chooseDesk = nextMode !== 'join' && 
 }
 
 function setGarageAction() {
-  if (deskStep) return setReadyLabel('Continue to pens');
+  if (deskStep) return setReadyLabel(mode === 'local' ? 'Choose pens' : 'Choose pen');
   const nextSeat = (mode === 'local' && seat + 1 < selectedPlayerCount()) ||
     (mode === 'rematch' && session.local && seat + 1 < state.types.length);
-  setReadyLabel(nextSeat ? 'Continue to Player ' + (seat + 2) :
+  setReadyLabel(nextSeat ? 'Next player' :
     mode === 'join' ? 'Join match' : mode === 'create' ? 'Open room' :
       mode === 'rematch' ? 'Ready for rematch' : 'Start match');
 }
