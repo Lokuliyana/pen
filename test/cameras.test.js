@@ -19,19 +19,20 @@ globalThis.matchMedia ??= () => ({matches: false});
 const match = {
   ready: true,
   phase: 'aim',
+  turn: 0,
   pens: [{p: {x: -1.45, y: .075, z: 0}}, {p: {x: 1.45, y: .075, z: 0}}],
 };
 
-test('Player POV follows the selected seat and holds still through a pull', t => {
+test('Player POV switches behind the active pen and holds still through a pull', t => {
   const {camera, rig} = setup(t);
   rig.select('pov');
-  rig.track(match, 0);
+  rig.track(match);
   rig.frame(0);
   assert.ok(camera.position.x < match.pens[0].p.x, 'starts behind Player 1');
 
   rig.hold(true);
   const held = camera.position.clone();
-  rig.track(match, 1);
+  rig.track({...match, turn: 1});
   rig.frame(16);
   assert.deepEqual(camera.position.toArray(), held.toArray());
 
@@ -43,14 +44,14 @@ test('Player POV follows the selected seat and holds still through a pull', t =>
   rig.frame(48);
   rig.reset();
   assert.equal(DEFAULT_CAMERA_VIEW, 'pov');
-  rig.track(match, 0);
+  rig.track(match);
   rig.frame(64);
   assert.ok(camera.position.x < -1.45, 'returns to Player POV behind Player 1');
 });
 
 test('phone views keep both pens visible and Wide opens up the classroom', t => {
   const {camera, wall, rig} = setup(t, true);
-  rig.track(match, 0);
+  rig.track(match);
   const views = ['table', 'top', 'pov', 'close', 'wide'];
   const heights = new Map();
   for (const [index, view] of views.entries()) {
@@ -72,7 +73,7 @@ test('the wider views frame the whole playable surface across arena and viewport
     camera.aspect = aspect;
     camera.updateProjectionMatrix();
     for (const [arena, {width, depth}] of Object.entries(arenas)) {
-      rig.track({...match, config: {arena}}, 1);
+      rig.track({...match, turn: 1, config: {arena}});
       for (const view of ['table', 'top', 'close', 'wide']) {
         rig.select(view);
         rig.frame(80);
@@ -87,22 +88,41 @@ test('the wider views frame the whole playable surface across arena and viewport
   }
 });
 
-test('Player POV stays low and keeps its angle as pens land and change sides', t => {
+test('Player POV reframes the settled positions and holds its view while pens are moving', t => {
   const {camera, rig} = setup(t, true);
-  rig.track({...match, phase: 'drop'}, 0);
+  rig.track({...match, phase: 'drop'});
   rig.frame(0);
   const initial = camera.getWorldDirection(new Vector3());
   assert.ok(initial.x > .7 && Math.abs(initial.y) < .67);
   const poses = [{p: {x: 2.8, y: .08, z: -1.9}}, {p: {x: -2.7, y: .08, z: 1.95}}];
-  rig.track({...match, pens: poses}, 0);
+  rig.track({...match, phase: 'moving', pens: poses});
   rig.frame(16);
   assert.ok(camera.getWorldDirection(new Vector3()).distanceTo(initial) < .00001);
+  rig.track({...match, pens: poses});
+  rig.frame(32);
+  assert.ok(camera.position.x > poses[0].p.x && camera.position.z < poses[0].p.z);
+  const direction = camera.getWorldDirection(new Vector3());
+  assert.ok(direction.x < -.5 && direction.z > .3);
   for (const {p} of poses) {
     const projected = new Vector3().copy(p).project(camera);
     assert.ok(Math.abs(projected.x) < .9 && Math.abs(projected.y) < .9);
   }
   const cameraPosition = camera.position.clone();
-  rig.track({...match, phase: 'drop'}, 0);
-  rig.frame(32);
+  rig.track({...match, phase: 'drop'});
+  rig.frame(48);
   assert.ok(camera.position.distanceTo(cameraPosition) < .00001);
+});
+
+test('Player POV keeps the active pen and the survivors visible in a four-seat game', t => {
+  const {camera, rig} = setup(t, true);
+  const pens = [{p: {x: -1.0, y: .08, z: 1.7}}, {p: {x: 2.5, y: .08, z: 1.1}},
+    {p: {x: -1.2, y: .08, z: -1.6}}, {p: {x: 100, y: -4, z: -100}}];
+  rig.track({...match, turn: 2, pens, fallen: [false, false, false, true]});
+  rig.frame(0);
+  assert.ok(camera.position.z < pens[2].p.z, 'frames the play from behind Player 3');
+  assert.ok(camera.position.z >= -6.55 - .001, 'stays in front of the back wall');
+  for (const {p} of pens.slice(0, 3)) {
+    const projected = new Vector3().copy(p).project(camera);
+    assert.ok(Math.abs(projected.x) < 1 && Math.abs(projected.y) < 1);
+  }
 });

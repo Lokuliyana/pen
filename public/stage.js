@@ -591,8 +591,8 @@ export function createArena(host, input, {onCameraSettled, onResize} = {}) {
   return {
     canvas,
     get cameraMoving() { return cameraRig.moving || settlingDrop; },
-    update(next, perspectivePlayer, {keepCamera = false, smoothMotion = true} = {}) {
-      if (!keepCamera) cameraRig.track(next, perspectivePlayer);
+    update(next, {keepCamera = false, smoothMotion = true} = {}) {
+      if (!keepCamera) cameraRig.track(next);
       const config = matchConfig(next.config);
       if (configure(config.arena, config.surface)) {
         const {width, depth} = arenas[config.arena];

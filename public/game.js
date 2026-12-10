@@ -34,7 +34,6 @@ const gameModes = {solo: 'Solo versus CPU', local: 'Local versus', create: 'Host
 let currentScreen = 'title';
 let mode = 'solo';
 let seat = 0;
-let povSeat = 0;
 let deskStep = false;
 const selectedPlayerCount = () => Number(document.querySelector('[name=players]:checked').value);
 let preview;
@@ -423,7 +422,6 @@ async function enterMatch(watch = false) {
 
 function startMatch(response) {
   session = response;
-  povSeat = response.player ?? 0;
   get('view-mode').hidden = !response.spectator;
   if (response.code) {
     storeRoom(response);
@@ -535,7 +533,7 @@ function setPower(value, dx = 0, dz = 0, grab) {
 function clearAim() {
   const pointer = drag?.pointer;
   if (drag?.placing && arena && state && session) {
-    arena.update(state, povSeat);
+    arena.update(state);
   }
   drag = undefined;
   if (pointer !== undefined && arena?.canvas.hasPointerCapture(pointer)) arena.canvas.releasePointerCapture(pointer);
@@ -624,7 +622,7 @@ function moveDrag(event) {
   if (drag.placing) {
     const pens = state.pens.slice();
     pens[state.turn] = {...pens[state.turn], p: {...drag.origin, x: drag.origin.x - dx, z: drag.origin.z - dz}};
-    arena.update({...state, pens}, povSeat, {keepCamera: true});
+    arena.update({...state, pens}, {keepCamera: true});
     return;
   }
   setPower(Math.hypot(dx, dz) / MAX_PULL, dx, dz, drag.grab);
@@ -648,11 +646,10 @@ function clearOnlineFlick() {
 
 function shootOnline(shot) {
   const flick = onlineFlick = {turn: state.turn};
-  const player = session.player;
   requestGame('shot', {...shot, code: session.code, action: state.action}, 2500, (error, accepted) => {
     if (onlineFlick !== flick || (!error && accepted) || state.phase === 'moving') return;
     clearOnlineFlick();
-    arena.update(state, player);
+    arena.update(state);
     refreshHud(state);
     notify(error ? 'The server did not respond. Try the flick again.' : 'The flick was not accepted. Try again.');
   });
@@ -664,7 +661,7 @@ function showFlickPreview(flick, shot) {
   void browserSimulation?.then(simulation => {
     if (onlineFlick !== flick || state.turn !== flick.turn) return;
     flick.stop = simulation?.previewFlick(initialState, shot, next => {
-      arena.update(next, povSeat, {smoothMotion: false});
+      arena.update(next, {smoothMotion: false});
       refreshHud(next);
     });
   });
@@ -986,7 +983,7 @@ function receiveState(next) {
     clearOnlineFlick();
   }
   if (!onlineFlick?.stop) {
-    arena.update(next, povSeat, {smoothMotion: !browserMatch});
+    arena.update(next, {smoothMotion: !browserMatch});
   }
   refreshHud(next);
   get('lobby').hidden = next.ready || Boolean(session.spectator);
@@ -1059,7 +1056,7 @@ socket.on('flick', shot => {
 socket.on('flick-cancel', id => {
   if (!onlineFlick || onlineFlick.id !== id || state?.phase !== 'aim') return;
   clearOnlineFlick();
-  arena.update(state, povSeat);
+  arena.update(state);
   refreshHud(state);
 });
 socket.on('pen-sounds', cues => { if (session?.code) playPenSounds(cues); });
@@ -1274,18 +1271,9 @@ function selectCamera(button) {
 
 get('camera').onclick = () => {
   clearAim();
-  get('camera-side').hidden = !(session?.local || session?.spectator);
-  get('camera-side').textContent = 'Switch POV seat (Player ' + (povSeat + 1) + ')';
   get('camera').setAttribute('aria-expanded', 'true');
   cameraPicker.showModal();
   cameraButtons.find(button => button.getAttribute('aria-pressed') === 'true').focus();
-};
-get('camera-side').onclick = () => {
-  if (!state || !(session?.local || session?.spectator)) return;
-  povSeat = (povSeat + 1) % state.pens.length;
-  selectCamera(cameraButtons.find(button => button.dataset.cameraView === 'pov'));
-  arena.update(state, povSeat);
-  cameraPicker.close();
 };
 get('cancel-drag').addEventListener('pointerdown', clearAim);
 get('cancel-drag').onclick = clearAim;
