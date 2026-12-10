@@ -394,6 +394,8 @@ function classroom(scene) {
   return portraitWall;
 }
 
+const aimPlaneHeight = .075;
+
 function createAimGuide(scene) {
   const guide = new THREE.Group();
   guide.visible = false;
@@ -417,24 +419,25 @@ function createAimGuide(scene) {
   const transform = new THREE.Matrix4();
 
   return {
-    update(state, dx, dz, player) {
+    update(state, dx, dz, player, grab) {
       const pull = Math.hypot(dx, dz);
-      if (!state?.pens[player] || pull < MIN_PULL) {
+      const pen = state?.pens[player]?.p;
+      if (!pen || pull < MIN_PULL) {
         guide.visible = false;
         return;
       }
       const x = dx / pull;
       const z = dz / pull;
-      const {distance, contact} = aimGuideEnd(state, player, x, z);
-      const origin = state.pens[player].p;
-      guide.visible = distance > .16;
+      const origin = grab ? {x: pen.x + grab.x, z: pen.z + grab.z} : pen;
+      const {distance, contact} = aimGuideEnd(state, player, x, z, origin);
+      guide.visible = distance > .085;
       if (!guide.visible) return;
 
-      guide.position.set(origin.x, .021, origin.z);
+      guide.position.set(origin.x, aimPlaneHeight, origin.z);
       guide.rotation.y = -Math.atan2(z, x);
       const limit = contact ? distance - .085 : distance;
       let count = 0;
-      for (let start = .16; start < limit; start += spacing) {
+      for (let start = .035; start < limit && count < dashes.instanceMatrix.count; start += spacing) {
         const length = Math.min(dashLength, limit - start);
         transform.makeScale(length, 1, 1).setPosition(start + length / 2, 0, 0);
         dashes.setMatrixAt(count++, transform);
@@ -476,7 +479,7 @@ export function createArena(host, input) {
   });
 
   const ray = new THREE.Raycaster();
-  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -.075);
+  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -aimPlaneHeight);
   const guide = createAimGuide(scene);
   const cameraRig = createCameraRig(camera, portraitWall);
   let state;
@@ -495,7 +498,7 @@ export function createArena(host, input) {
       const progress = THREE.MathUtils.clamp((now - remoteAim.startedAt) / 40, 0, 1);
       remoteAim.x = THREE.MathUtils.lerp(remoteAim.fromX, remoteAim.dx, progress);
       remoteAim.z = THREE.MathUtils.lerp(remoteAim.fromZ, remoteAim.dz, progress);
-      guide.update(state, remoteAim.x, remoteAim.z, remoteAim.player);
+      guide.update(state, remoteAim.x, remoteAim.z, remoteAim.player, remoteAim.grab);
       remoteAim.power(Math.hypot(remoteAim.x, remoteAim.z) / MAX_PULL);
       aiming = progress < 1;
       if (!aiming) remoteAim.startedAt = undefined;
@@ -578,15 +581,15 @@ export function createArena(host, input) {
       ray.setFromCamera(coords, camera);
       return ray.ray.intersectPlane(plane, new THREE.Vector3());
     },
-    aim(dx, dz, player) {
+    aim(dx, dz, player, grab) {
       cameraRig.hold(true);
-      guide.update(state, dx, dz, player);
+      guide.update(state, dx, dz, player, grab);
       stage.requestRender();
     },
-    rivalAim(dx, dz, player, power) {
+    rivalAim(dx, dz, player, power, grab) {
       remoteAim ??= {x: 0, z: 0};
       Object.assign(remoteAim, {
-        player, power, dx, dz, fromX: remoteAim.x, fromZ: remoteAim.z, startedAt: performance.now(),
+        player, power, dx, dz, grab, fromX: remoteAim.x, fromZ: remoteAim.z, startedAt: performance.now(),
       });
       stage.requestRender();
     },

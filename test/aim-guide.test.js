@@ -22,3 +22,11 @@ test('a sight line with no target runs to the desk edge', () => {
   };
   assert.deepEqual(aimGuideEnd(state, 0, 1, 0), {distance: DESK_WIDTH / 2 + 2 - .06, contact: false});
 });
+
+test('aiming from a grab point traces that line instead of the center of the pen', () => {
+  const state = {pens: [pose(-2, 0), pose(0, 0)], types: ['classic', 'slim']};
+  assert.equal(aimGuideEnd(state, 0, 1, 0).contact, true);
+  assert.deepEqual(aimGuideEnd(state, 0, 1, 0, {x: -1.5, z: .24}), {
+    distance: DESK_WIDTH / 2 + 1.5 - .06, contact: false,
+  });
+});

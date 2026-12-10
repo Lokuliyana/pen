@@ -413,10 +413,10 @@ function playersConnected() {
   return !session?.code || (socket.connected && !reconnecting && !state?.connected?.includes(false));
 }
 
-function shareAim(dx, dz) {
+function shareAim(dx, dz, grab) {
   if (!session?.code || !socket.connected) return;
   const scale = Math.max(1, Math.hypot(dx, dz) / MAX_PULL);
-  queuedAim = {dx: dx / scale, dz: dz / scale};
+  queuedAim = {dx: dx / scale, dz: dz / scale, grab};
   if (aimSendTimer !== undefined) return;
   const delay = 40 - (performance.now() - sentAimAt);
   if (delay <= 0) flushAim();
@@ -451,11 +451,11 @@ function startDrag(event) {
   const grabRadius = event.pointerType === 'touch' ? .46 : .34;
   if (delta.sub(axis.multiplyScalar(offset)).length() > grabRadius) return;
   clearAim();
-  drag = {point, offset, pointer: event.pointerId, placing: placementMode,
-    origin: pose.p};
+  const grab = {x: point.x - pose.p.x, z: point.z - pose.p.z};
+  drag = {point, offset, pointer: event.pointerId, placing: placementMode, origin: pose.p, grab};
   updateArenaPointer();
   arena.holdAim();
-  if (!drag.placing) shareAim(0, 0);
+  if (!drag.placing) shareAim(0, 0, grab);
   arena.canvas.setPointerCapture(event.pointerId);
 }
 
@@ -472,8 +472,8 @@ function moveDrag(event) {
     return;
   }
   setPower(Math.hypot(dx, dz) / MAX_PULL);
-  arena.aim(dx, dz, state.turn);
-  shareAim(dx, dz);
+  arena.aim(dx, dz, state.turn, drag.grab);
+  shareAim(dx, dz, drag.grab);
 }
 
 function shoot(dx, dz, offset) {
@@ -827,7 +827,7 @@ socket.on('aim', aim => {
       state.turn === session.player || reconnecting || onlineFlick) return;
   if (aim) {
     rivalAim = true;
-    arena.rivalAim(aim.dx, aim.dz, state.turn, setPower);
+    arena.rivalAim(aim.dx, aim.dz, state.turn, setPower, aim.grab);
   } else clearRivalAim();
   refreshHud(state);
 });

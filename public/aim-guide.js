@@ -33,8 +33,7 @@ function distanceToPen(origin, dx, dz, pose, type, strikerRadius) {
   return nearest;
 }
 
-export function aimGuideEnd(state, player, dx, dz) {
-  const origin = state.pens[player].p;
+export function aimGuideEnd(state, player, dx, dz, origin = state.pens[player].p) {
   const edgeX = dx ? (Math.sign(dx) * DESK_WIDTH / 2 - origin.x) / dx : Infinity;
   const edgeZ = dz ? (Math.sign(dz) * DESK_DEPTH / 2 - origin.z) / dz : Infinity;
   const edge = Math.min(edgeX, edgeZ) - .06;

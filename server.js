@@ -447,14 +447,16 @@ io.on('connection', socket => {
       socket.data.lastAim = undefined;
       return socket.to(room.record.code).emit('aim', null);
     }
-    const {dx, dz} = data ?? {};
+    const {dx, dz, grab} = data ?? {};
     if (![dx, dz].every(Number.isFinite) || Math.hypot(dx, dz) > MAX_PULL + .001) return;
     const now = performance.now();
     if (now - (socket.data.lastAim ?? -Infinity) < 30) return;
     const recipients = socket.to(room.record.code);
     const first = socket.data.lastAim === undefined;
     socket.data.lastAim = now;
-    (first ? recipients : recipients.volatile).emit('aim', {dx, dz});
+    const point = [grab?.x, grab?.z].every(Number.isFinite) && Math.hypot(grab.x, grab.z) <= MAX_PULL
+      ? {x: grab.x, z: grab.z} : undefined;
+    (first ? recipients : recipients.volatile).emit('aim', {dx, dz, grab: point});
   });
   handleGameRequest(socket, 'shot', submitShot);
   handleGameRequest(socket, 'place-pen', placePen);
