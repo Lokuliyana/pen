@@ -452,8 +452,10 @@ function reportRoomError(error, acknowledge) {
   const status = /Failed to fetch blob: (\d{3})\b/.exec(cause?.message)?.[1];
   console.error('Pen Fight room operation failed:', cause?.constructor?.name, status ?? cause?.cause?.code ?? '');
   const storage = error instanceof RoomStorageError || error instanceof RoomConflict;
+  const reason = error instanceof RoomConflict ? 'storage-conflict' : error instanceof RoomStorageError
+    ? error.message === 'Room lookup failed' ? 'storage-read' : 'storage-write' : undefined;
   acknowledge?.({error: storage ? 'Room storage is temporarily unavailable. Please try again.' :
-    'The room could not be updated. Please try again.'});
+    'The room could not be updated. Please try again.', reason});
 }
 
 function handleGameRequest(socket, event, handle, {roomSetup = false} = {}) {
