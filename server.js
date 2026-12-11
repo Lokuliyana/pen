@@ -484,7 +484,7 @@ io.on('connection', socket => {
     if (now - (socket.data.lastRoomLookup ?? -Infinity) < 250) return {error: 'Try again in a moment.'};
     socket.data.lastRoomLookup = now;
     const code = roomCode(data);
-    const room = code && await enqueue(code, () => findRoom(code, true));
+    const room = code && await enqueue(code, () => findRoom(code));
     return room ? {config: room.game.config, target: room.game.target, count: room.record.count} :
       {error: 'This room is unavailable.'};
   }, {roomSetup: true});

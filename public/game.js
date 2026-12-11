@@ -232,7 +232,7 @@ function reviewRoom() {
   const status = get('room-settings');
   get('ready').disabled = get('watch').disabled = true;
   status.textContent = 'Checking the match desk…';
-  requestGame('room-settings', {code}, 4000, (error, response) => {
+  requestGame('room-settings', {code}, 6500, (error, response) => {
     if (lookup !== roomLookup || currentScreen !== 'garage' || mode !== 'join') return;
     if (error || response?.error || !response?.config) {
       const retry = document.createElement('button');

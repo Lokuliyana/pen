@@ -15,9 +15,9 @@ function options(timeout = 5500) {
 }
 
 export async function loadRoomRecord(code, etag) {
-  for (let attempt = 0; ; attempt++) {
+  for (let attempt = 1; ; attempt++) {
     try {
-      const blob = await get(pathFor(code), {...options(2500), useCache: false, ifNoneMatch: etag});
+      const blob = await get(pathFor(code), {...options(1800), useCache: false, ifNoneMatch: etag});
       if (!blob) return null;
       if (blob.statusCode === 304) return {unchanged: true};
       const record = await new Response(blob.stream).json();
@@ -25,8 +25,8 @@ export async function loadRoomRecord(code, etag) {
     } catch (error) {
       const retryable = error instanceof TypeError || ['TimeoutError', 'AbortError'].includes(error.name) ||
         /^.*Failed to fetch blob: (?:408|429|5\d{2})\b/.test(error.message);
-      if (attempt > 0 || !retryable) throw new RoomStorageError('Room lookup failed', {cause: error});
-      await new Promise(resolve => setTimeout(resolve, 200));
+      if (attempt === 3 || !retryable) throw new RoomStorageError('Room lookup failed', {cause: error});
+      await new Promise(resolve => setTimeout(resolve, 200 * attempt));
     }
   }
 }
