@@ -23,7 +23,9 @@ function mockStore(t) {
 test('a transient private Blob read retries and keeps the conditional revision check', async t => {
   const {agent, store} = mockStore(t);
   const record = {code: '123456', action: 2};
-  const req = {path, method: 'GET', headers: {authorization: 'Bearer ' + token, 'if-none-match': '"last"'}};
+  const req = {path, method: 'GET', headers: {
+    authorization: 'Bearer ' + token, 'if-none-match': '"last"', 'accept-encoding': 'identity',
+  }};
   store.intercept(req).reply(503);
   store.intercept(req).reply(503);
   store.intercept(req).reply(200, record, {headers: {etag: '"new"'}});

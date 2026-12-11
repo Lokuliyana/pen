@@ -143,12 +143,12 @@ function removeRoom(room, message, leavingId) {
   }
 }
 
-async function findRoom(code, refresh = false) {
+async function findRoom(code, {refresh = false, forceRead = false} = {}) {
   const previous = rooms.get(code);
   const active = previous && Date.now() - previous.record.savedAt <= ROOM_LIFETIME;
-  if (active && !refresh) return previous;
+  if (active && !refresh && !forceRead) return previous;
   if (!durableRooms) return previous;
-  const result = await loadRoomRecord(code, previous?.etag);
+  const result = await loadRoomRecord(code, forceRead ? undefined : previous?.etag);
   if (!result) {
     // Only a saved closing record or expiry ends a live room. A missing response
     // during a refresh can be temporary and is not evidence that a player left.
@@ -176,7 +176,7 @@ function enqueue(code, operation) {
 function withRoom(code, operation, {retrySave = false} = {}) {
   return enqueue(code, async () => {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const room = await findRoom(code, attempt > 0);
+      const room = await findRoom(code, {forceRead: attempt > 0});
       if (!room) return missingRoom;
       try {
         return await operation(room, attempt > 0);
@@ -452,7 +452,7 @@ function reportRoomError(error, acknowledge) {
   const status = /Failed to fetch blob: (\d{3})\b/.exec(cause?.message)?.[1];
   console.error('Pen Fight room operation failed:', cause?.constructor?.name, status ?? cause?.cause?.code ?? '');
   const storage = error instanceof RoomStorageError || error instanceof RoomConflict;
-  const reason = error instanceof RoomConflict ? 'storage-conflict' : error instanceof RoomStorageError
+  const reason = error instanceof RoomConflict ? error.message : error instanceof RoomStorageError
     ? error.message === 'Room lookup failed' ? 'storage-read' : 'storage-write' : undefined;
   acknowledge?.({error: storage ? 'Room storage is temporarily unavailable. Please try again.' :
     'The room could not be updated. Please try again.', reason});
@@ -543,7 +543,7 @@ function refreshRoom(room) {
   room.nextRefresh = Date.now() + refreshInterval(room.record);
   void enqueue(code, async () => {
     const previous = rooms.get(code);
-    const updated = await findRoom(code, true);
+    const updated = await findRoom(code, {refresh: true});
     if (updated) updated.refreshFailures = 0;
     if (updated && updated !== previous) emitState(updated);
   }).catch(error => {

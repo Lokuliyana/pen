@@ -17,7 +17,11 @@ function options(timeout = 5500) {
 export async function loadRoomRecord(code, etag) {
   for (let attempt = 1; ; attempt++) {
     try {
-      const blob = await get(pathFor(code), {...options(1800), useCache: false, ifNoneMatch: etag});
+      const blob = await get(pathFor(code), {
+        ...options(1800), useCache: false, ifNoneMatch: etag,
+        // Preserve the stored representation's ETag for conditional writes.
+        headers: {'accept-encoding': 'identity'},
+      });
       if (!blob) return null;
       if (blob.statusCode === 304) return {unchanged: true};
       const record = await new Response(blob.stream).json();
@@ -44,7 +48,7 @@ export async function saveRoomRecord(record, etag) {
     return blob.etag;
   } catch (error) {
     if (error instanceof BlobPreconditionFailedError || (!etag && /already exists/i.test(error.message))) {
-      throw new RoomConflict();
+      throw new RoomConflict(!etag ? 'missing-revision' : etag.startsWith('W/') ? 'weak-revision' : 'revision-mismatch');
     }
     throw new RoomStorageError('Room save failed', {cause: error});
   }
