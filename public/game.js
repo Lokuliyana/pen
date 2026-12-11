@@ -406,7 +406,7 @@ async function enterMatch(watch = false) {
     return;
   }
   const payload = joining ? {code: data.code, name: data.name, pen: data.pen, watch} : {...data, ...data.config};
-  requestGame(joining ? 'join' : 'create', payload, 7500, (error, response) => {
+  requestGame(joining ? 'join' : 'create', payload, joining ? 9500 : 7500, (error, response) => {
     if (attempt !== requestId) {
       if (!error && response?.code) socket.emit('leave');
       return;

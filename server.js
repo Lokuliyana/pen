@@ -173,14 +173,15 @@ function enqueue(code, operation) {
   });
 }
 
-function withRoom(code, operation) {
+function withRoom(code, operation, {retrySave = false} = {}) {
   return enqueue(code, async () => {
     for (let attempt = 0; attempt < 3; attempt++) {
       const room = await findRoom(code, attempt > 0);
       if (!room) return missingRoom;
       try {
-        return await operation(room);
+        return await operation(room, attempt > 0);
       } catch (error) {
+        if (retrySave && attempt === 0 && error instanceof RoomStorageError) continue;
         if (!(error instanceof RoomConflict) || attempt === 2) throw error;
       }
     }
@@ -258,9 +259,12 @@ async function joinRoom(socket, data) {
   const code = roomCode(data);
   if (!code) return {error: 'Enter a valid room code.'};
   if (socket.data.code && socket.data.code !== code) await depart(socket, true);
-  return withRoom(code, async room => {
+  return withRoom(code, async (room, retried) => {
     const {record} = room;
-    if (record.seats.some(seat => seat.id === socket.id)) return {error: 'You are already in this room.'};
+    const existingSeat = record.seats.findIndex(seat => seat.id === socket.id);
+    if (existingSeat >= 0) {
+      return retried ? attach(socket, room, existingSeat, false) : {error: 'You are already in this room.'};
+    }
     if (data.watch || ready(room)) {
       const viewers = io.sockets.adapter.rooms.get(code)?.size ?? 0;
       if (viewers >= 32) return {error: 'This room has reached its spectator limit.'};
@@ -275,7 +279,7 @@ async function joinRoom(socket, data) {
       seats, checkpoint, action: record.action + 1, playAt: seats.length === record.count ? Date.now() + 150 : null,
     });
     return attach(socket, updated, index, false);
-  });
+  }, {retrySave: true});
 }
 
 async function resumeRoom(socket, data) {
